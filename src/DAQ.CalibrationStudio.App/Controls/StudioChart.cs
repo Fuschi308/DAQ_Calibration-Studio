@@ -62,6 +62,9 @@ public sealed class StudioChart : UserControl
     private string cursorReadout = "";
     private bool manualLimits;
     private string? lastSignalSet;
+    private ScopeTrack[] scopeTracks = [];
+
+    private sealed record ScopeTrack(ChartSeries Line, Polygon? Envelope);
 
     public IReadOnlyList<ChartSeries>? Series
     {
@@ -128,7 +131,7 @@ public sealed class StudioChart : UserControl
         if (change.Property == SeriesProperty || change.Property == IsScopeProperty ||
             change.Property == ShowCursorProperty || change.Property == ShowLegendProperty ||
             change.Property == WindowSecondsProperty || change.Property == XAxisUnitProperty)
-            RenderSnapshot();
+            RenderSnapshot(reuseScopeTraces: change.Property == SeriesProperty);
     }
 
     public void ResetViewport()
@@ -194,13 +197,25 @@ public sealed class StudioChart : UserControl
         plotControl.Refresh();
     }
 
-    private void RenderSnapshot()
+    private void RenderSnapshot(bool reuseScopeTraces = false)
     {
         if (!this.IsAttachedToVisualTree())
             return;
 
         var plot = plotControl.Plot;
         var series = Series?.Where(item => item.X.Length == item.Y.Length && item.X.Length > 0).ToArray() ?? [];
+        lock (plot.Sync)
+        {
+            if (reuseScopeTraces && TryUpdateScopeTraces(series))
+                UpdateLimits(plot, series);
+            else
+                RebuildPlot(plot, series);
+        }
+        plotControl.Refresh();
+    }
+
+    private void RebuildPlot(Plot plot, ChartSeries[] series)
+    {
         string signalSet = string.Join('|', series.Select(item => $"{item.Name}:{item.Unit}"));
         if (signalSet != lastSignalSet)
         {
@@ -214,15 +229,50 @@ public sealed class StudioChart : UserControl
         ApplyTheme(plot);
         empty.IsVisible = series.Length == 0;
 
-        foreach (var item in series)
+        scopeTracks = IsScope ? new ScopeTrack[series.Length] : [];
+        for (var index = 0; index < series.Length; index++)
         {
+            var item = series[index];
             var color = GetSeriesColor(item);
-            if (item.Minimum is { } minimum && item.Maximum is { } maximum &&
-                minimum.Length == item.X.Length && maximum.Length == item.X.Length)
+            if (IsScope)
             {
-                var band = plot.Add.FillY(item.X, minimum, maximum);
+                Polygon? envelope = null;
+                if (HasEnvelope(item))
+                {
+                    envelope = new Polygon(new Coordinates[item.X.Length * 2])
+                    {
+                        FillColor = color.WithAlpha(.16),
+                        LineWidth = 0,
+                        MarkerSize = 0
+                    };
+                    UpdateEnvelope(envelope, item);
+                    plot.Add.Plottable(envelope);
+                }
+
+                // The plot owns these buffers. Capture and CSV data keep their original arrays.
+                item = item with
+                {
+                    X = (double[])item.X.Clone(),
+                    Y = (double[])item.Y.Clone(),
+                    Minimum = null,
+                    Maximum = null
+                };
+                scopeTracks[index] = new ScopeTrack(item, envelope);
+            }
+            else if (HasEnvelope(item))
+            {
+                var band = plot.Add.FillY(item.X, item.Minimum!, item.Maximum!);
                 band.FillColor = color.WithAlpha(.16);
                 band.LineWidth = 0;
+            }
+
+            if (IsScope && item.X.Length > 1 && !item.IsStep && !item.IsDashed)
+            {
+                var signal = plot.Add.SignalXY(item.X, item.Y, color);
+                signal.LegendText = item.Name;
+                signal.LineWidth = 1.4f;
+                signal.MarkerSize = 0;
+                continue;
             }
 
             var line = plot.Add.Scatter(item.X, item.Y, color);
@@ -237,15 +287,7 @@ public sealed class StudioChart : UserControl
 
         var unit = series.FirstOrDefault()?.Unit;
         plot.Axes.Left.Label.Text = unit ?? "";
-        if (!manualLimits && series.Length != 0)
-        {
-            plot.Axes.AutoScale();
-            if (WindowSeconds > 0)
-            {
-                var end = series.Max(item => item.X[^1]);
-                plot.Axes.SetLimitsX(end - WindowSeconds, end);
-            }
-        }
+        UpdateLimits(plot, series);
 
         cursor = null;
         scopeCursorA = scopeCursorB = null;
@@ -276,7 +318,62 @@ public sealed class StudioChart : UserControl
             SetAndRaise(CursorReadoutProperty, ref cursorReadout, "");
 
         plot.Legend.IsVisible = ShowLegend && series.Length > 0;
-        plotControl.Refresh();
+    }
+
+    private bool TryUpdateScopeTraces(ChartSeries[] series)
+    {
+        if (!IsScope || series.Length == 0 || series.Length != scopeTracks.Length)
+            return false;
+
+        for (var index = 0; index < series.Length; index++)
+        {
+            var next = series[index];
+            var track = scopeTracks[index];
+            var line = track.Line;
+            if (next.Name != line.Name || next.Unit != line.Unit || next.PaletteIndex != line.PaletteIndex
+                || next.IsDashed != line.IsDashed || next.IsStep != line.IsStep
+                || next.X.Length != line.X.Length || HasEnvelope(next) != (track.Envelope is not null))
+                return false;
+        }
+
+        for (var index = 0; index < series.Length; index++)
+        {
+            var next = series[index];
+            var track = scopeTracks[index];
+            next.X.CopyTo(track.Line.X, 0);
+            next.Y.CopyTo(track.Line.Y, 0);
+            if (track.Envelope is { } envelope)
+                UpdateEnvelope(envelope, next);
+        }
+
+        return true;
+    }
+
+    private static bool HasEnvelope(ChartSeries series) =>
+        series.Minimum?.Length == series.X.Length && series.Maximum?.Length == series.X.Length;
+
+    private static void UpdateEnvelope(Polygon envelope, ChartSeries series)
+    {
+        var points = envelope.Coordinates;
+        var minimum = series.Minimum!;
+        var maximum = series.Maximum!;
+        for (var index = 0; index < series.X.Length; index++)
+        {
+            points[index] = new Coordinates(series.X[index], minimum[index]);
+            points[points.Length - 1 - index] = new Coordinates(series.X[index], maximum[index]);
+        }
+        envelope.UpdateCoordinates(points);
+    }
+
+    private void UpdateLimits(Plot plot, ChartSeries[] series)
+    {
+        if (manualLimits || series.Length == 0) return;
+        plot.Axes.AutoScale();
+        if (WindowSeconds > 0)
+        {
+            var end = series.Max(item => item.X[^1]);
+            plot.Axes.SetLimitsX(end - WindowSeconds, end);
+        }
     }
 
     private void UpdateScopeReadout()

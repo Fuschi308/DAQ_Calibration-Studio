@@ -254,6 +254,7 @@ public sealed partial class ShellViewModel : ObservableObject
         HasNotice = DateTimeOffset.Now < noticeUntil;
         if (ShowLog) RefreshLogs();
         profiles.Tick();
+        devicePage.Scope.SetScopeVisible(Page == devicePage && devicePage.ShowScope);
         if (Page == devicePage) devicePage.Tick();
         if (Page == live) live.Tick();
         if (Page == settings) settings.Tick();

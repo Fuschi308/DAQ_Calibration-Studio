@@ -67,6 +67,7 @@
             <StackPanel Spacing="8">
               <TextBlock Classes="heading" Text="Export" />
               <Button Content="Kurven als CSV exportieren" Command="{Binding ExportCommand}" />
+              <Button Content="Bildschirm als BMP speichern" Command="{Binding SaveScreenshotCommand}" />
             </StackPanel>
           </Border>
         </StackPanel>
@@ -81,7 +82,13 @@
             <Button Classes="primary" Content="{Binding RunText}" Command="{Binding RunCommand}" />
             <Button Content="Einzelaufnahme" Command="{Binding SingleCommand}" />
             <Button Content="Neu erfassen" Command="{Binding RefreshCommand}" />
+            <Button Content="Tiefenspeicher lesen" Command="{Binding ReadMemoryCommand}" />
           </WrapPanel>
+          <StackPanel Spacing="4" IsVisible="{Binding IsHardwareScope}">
+            <TextBlock Classes="label" Text="Erfassungsmodus" />
+            <ComboBox ItemsSource="{Binding AcquisitionModes}" SelectedItem="{Binding AcquisitionMode}"
+                      HorizontalAlignment="Stretch" AutomationProperties.Name="PeakTech Erfassungsmodus" />
+          </StackPanel>
         </StackPanel>
       </Border>
 
@@ -103,6 +110,11 @@
                         AutomationProperties.Name="CH1 Kopplung" />
             </StackPanel>
           </Grid>
+          <StackPanel Spacing="4" IsVisible="{Binding IsHardwareScope}">
+            <TextBlock Classes="label" Text="Tastkopffaktor" />
+            <ComboBox ItemsSource="{Binding ProbeFactors}" SelectedItem="{Binding Probe1}"
+                      HorizontalAlignment="Stretch" AutomationProperties.Name="CH1 Tastkopffaktor" />
+          </StackPanel>
         </StackPanel>
       </Border>
 
@@ -112,6 +124,11 @@
             <TextBlock Classes="heading" Text="CH2" VerticalAlignment="Center" />
             <CheckBox Grid.Column="1" Content="Anzeigen" IsChecked="{Binding Show2}" AutomationProperties.Name="CH2 anzeigen" />
           </Grid>
+          <StackPanel Spacing="4" IsVisible="{Binding IsHardwareScope}">
+            <TextBlock Classes="label" Text="Tastkopffaktor" />
+            <ComboBox ItemsSource="{Binding ProbeFactors}" SelectedItem="{Binding Probe2}"
+                      HorizontalAlignment="Stretch" AutomationProperties.Name="CH2 Tastkopffaktor" />
+          </StackPanel>
           <Grid ColumnDefinitions="*,*" ColumnSpacing="12">
             <StackPanel Spacing="4">
               <TextBlock Classes="label" Text="V/div" />
@@ -133,7 +150,7 @@
           <Grid ColumnDefinitions="*,*" RowDefinitions="Auto,Auto" ColumnSpacing="12" RowSpacing="10">
             <StackPanel Spacing="4">
               <TextBlock Classes="label" Text="Zeitbasis (ms/div)" />
-              <NumericUpDown Value="{Binding TimeDiv}" Minimum="0.00001" Increment="0.01" FormatString="0.#####"
+              <NumericUpDown Value="{Binding TimeDiv}" Minimum="0.00001" Increment="0.005" FormatString="0.#####"
                              AutomationProperties.Name="Zeitbasis" />
             </StackPanel>
             <StackPanel Grid.Column="1" Spacing="4">

@@ -1,17 +1,91 @@
+using Avalonia.Controls;
 using Avalonia.Headless.XUnit;
+using Avalonia.VisualTree;
 using DAQ.CalibrationStudio.App;
+using DAQ.CalibrationStudio.App.Controls;
 using DAQ.CalibrationStudio.App.Services;
 using DAQ.CalibrationStudio.App.ViewModels;
 using DAQ.CalibrationStudio.Application;
 using DAQ.CalibrationStudio.Domain;
 using DAQ.CalibrationStudio.Instruments;
 using Microsoft.Extensions.DependencyInjection;
+using ScottPlot.Avalonia;
+using ScottPlot.Plottables;
 using Xunit;
 
 namespace DAQ.CalibrationStudio.App.Tests;
 
 public sealed class DevicePageTests
 {
+    [AvaloniaFact]
+    public async Task ScopeReadsAnotherFrameOnTheNextTickAfterACompletedCapture()
+    {
+        var path = Path.Combine(Path.GetTempPath(), "daq-device-test-" + Guid.NewGuid().ToString("N"));
+        await using var services = App.CreateServices(new StudioPaths(["--data-dir", path]));
+        var shell = services.GetRequiredService<ShellViewModel>();
+        var page = services.GetRequiredService<DevicesViewModel>();
+        await shell.InitializeAsync(startTimer: false);
+        try
+        {
+            page.Open(DeviceKind.PeakTech);
+            var first = await NextFrameAsync();
+            var next = await NextFrameAsync();
+            Assert.Equal(2, first.Length);
+            Assert.Equal(2, next.Length);
+            Assert.NotSame(first, next);
+            Assert.Contains(page.Scope.Metrics, row => row.Label == "Phase A → B");
+        }
+        finally { await shell.StopAsync(); }
+
+        async Task<ChartSeries[]> NextFrameAsync()
+        {
+            var frame = new TaskCompletionSource<ChartSeries[]>(TaskCreationOptions.RunContinuationsAsynchronously);
+            void OnChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
+            {
+                if (e.PropertyName == nameof(DeviceScopeViewModel.Chart))
+                    frame.TrySetResult(page.Scope.Chart);
+            }
+            page.Scope.PropertyChanged += OnChanged;
+            try
+            {
+                page.Tick();
+                return await frame.Task.WaitAsync(TimeSpan.FromSeconds(3));
+            }
+            finally { page.Scope.PropertyChanged -= OnChanged; }
+        }
+    }
+
+    [AvaloniaFact]
+    public void ScopeFrameUpdatesRetainPlotObjectsAndReplaceTraceAndEnvelopeValues()
+    {
+        var first = new ChartSeries("CH1", "V", [0, 0.001, 0.002], [0, 1, 0], 0)
+        {
+            Minimum = [-1, 0, -1],
+            Maximum = [1, 2, 1]
+        };
+        var chart = new StudioChart { IsScope = true, ShowCursor = true, Series = [first] };
+        var window = new Window { Content = chart, Width = 800, Height = 400 };
+        try
+        {
+            window.Show();
+            var plot = Assert.Single(chart.GetVisualDescendants().OfType<AvaPlot>()).Plot;
+            var line = Assert.Single(plot.PlottableList.OfType<SignalXY>());
+            var band = Assert.Single(plot.PlottableList.OfType<Polygon>());
+            var cursor = plot.PlottableList.OfType<VerticalLine>().First();
+
+            chart.Series = [first with { Y = [1, 3, 1], Minimum = [0, 2, 0], Maximum = [2, 4, 2] }];
+
+            Assert.Same(line, Assert.Single(plot.PlottableList.OfType<SignalXY>()));
+            Assert.Same(band, Assert.Single(plot.PlottableList.OfType<Polygon>()));
+            Assert.Same(cursor, plot.PlottableList.OfType<VerticalLine>().First());
+            Assert.Equal(3, line.GetAxisLimits().Top);
+            Assert.Equal(4, band.GetAxisLimits().Top);
+            Assert.Equal(1, first.Y[1]);
+            Assert.Equal(2, first.Maximum![1]);
+        }
+        finally { window.Close(); }
+    }
+
     [AvaloniaFact]
     public async Task DeviceCommandsUseTheSameSimulatedBench()
     {

@@ -21,6 +21,8 @@ from libusb0_windows import IN_ENDPOINT, OUT_ENDPOINT, open_p1400
 
 HEADER_QUERY = b":DATA:WAVE:SCREEN:HEAD?\r\n"
 CH1_QUERY = b":DATA:WAVE:SCREEN:CH1?\r\n"
+CH2_QUERY = b":DATA:WAVE:SCREEN:CH2?\r\n"
+MEMORY_QUERY = b":DATA:WAVE:DEPMEM:All?\r\n"
 USB_READ_SIZE = 1024
 MAX_HEADER_BYTES = 64 * 1024
 MAX_CHANNEL_BYTES = 1024 * 1024
@@ -69,6 +71,21 @@ def _scale(value: object, units: dict[str, float], field: str) -> float:
     return scaled
 
 
+def channel_scaling(channel: dict) -> tuple[int, float]:
+    name = channel["NAME"]
+    if str(channel.get("INVERSE", "OFF")).upper() != "OFF":
+        raise ProtocolError(f"USB-Skalierung für invertiertes {name} ist ungeprüft.")
+    offset = channel.get("OFFSET")
+    if type(offset) is not int or not -(2**31) <= offset < 2**31:
+        raise ProtocolError(f"Ungültiger {name}-Offset im Header.")
+    volts = _scale(channel.get("SCALE"), {"mv": 1e-3, "v": 1.0}, f"{name}.SCALE")
+    probe = _scale(channel.get("PROBE"), {"x": 1.0}, f"{name}.PROBE")
+    volts_per_count = volts * probe / 50
+    if not 0 < volts_per_count * (abs(offset) + 4096) < math.inf:
+        raise ProtocolError("Spannungsskalierung außerhalb des Wertebereichs.")
+    return offset, volts_per_count
+
+
 def parse_header(payload: bytes, *, from_bin: bool = False, channel_name: str = "CH1") -> ScreenHeader:
     try:
         header = json.loads(payload.decode("utf-8"))
@@ -109,18 +126,11 @@ def parse_header(payload: bytes, *, from_bin: bool = False, channel_name: str = 
         or [item for item in channels if item.get("DISPLAY") == "ON"] != selected
     ):
         raise ProtocolError("Für den BIN-Import wird ein DS_Wave-Einzelexport von CH1 erwartet.")
-    if str(channel.get("INVERSE", "OFF")).upper() != "OFF":
-        raise ProtocolError(f"USB-Skalierung für invertiertes {channel_name} ist ungeprüft.")
-    offset = channel.get("OFFSET")
-    if type(offset) is not int or not -(2**31) <= offset < 2**31:
-        raise ProtocolError(f"Ungültiger {channel_name}-Offset im Header.")
+    offset, volts_per_count = channel_scaling(channel)
     seconds_per_div = _scale(timebase, TIME_UNITS, "TIMEBASE.SCALE")
-    volts_per_div = _scale(channel.get("SCALE"), {"mv": 1e-3, "v": 1.0}, f"{channel_name}.SCALE")
-    probe = _scale(channel.get("PROBE"), {"x": 1.0}, f"{channel_name}.PROBE")
     dt_s = seconds_per_div * 15.2 / (words // 2)
-    volts_per_count = volts_per_div * probe / 50
-    if not (0 < dt_s < math.inf and 0 < volts_per_count * (abs(offset) + 4096) < math.inf):
-        raise ProtocolError("Zeit- oder Spannungsskalierung außerhalb des Wertebereichs.")
+    if not 0 < dt_s < math.inf:
+        raise ProtocolError("Zeitskalierung außerhalb des Wertebereichs.")
     LOG.debug("Wellenform-Header %s", header)
     return ScreenHeader(idn, run_status, words * 2, dt_s, offset, volts_per_count)
 
@@ -138,42 +148,98 @@ def decode_waveform(payload: bytes, header: ScreenHeader) -> Waveform:
     return Waveform(header, tuple(rows))
 
 
-def _payload_size(prefix: bytes, expected: int | None) -> int:
+def decode_memory(payload: bytes, idn: str) -> list[dict]:
+    """Decode the length-framed all-channel acquisition from a stopped P 1400."""
+    def section(position, expected=None):
+        end_of_length = position + LENGTH.size
+        size = _payload_size(payload[position:end_of_length], expected)
+        end = end_of_length + size
+        if end > len(payload):
+            raise ProtocolError("Tiefenspeicherblock endet vor der gemeldeten Länge.")
+        return payload[end_of_length:end], end
+
+    metadata, cursor = section(0)
+    try:
+        header = json.loads(metadata)
+        sample = header["SAMPLE"]
+        count = sample["DATALEN"]
+        rate = re.fullmatch(r"\(\s*(\d+(?:\.\d+)?)\s*([kKM]?)[Ss]/[Ss]\s*\)", sample["SAMPLERATE"])
+        channels = [item for item in header["CHANNEL"] if item["DISPLAY"] == "ON"]
+        names = [item["NAME"] for item in channels]
+    except (KeyError, TypeError, UnicodeError, ValueError) as exc:
+        raise ProtocolError("Ungültiger JSON-Header des Tiefenspeichers.") from exc
+    if (header.get("IDN") != idn or header.get("MODEL") != "102200103"
+            or header.get("DATATYPE") != "WAVEDEPMEM" or header.get("RUNSTATUS") != "STOP"):
+        raise ProtocolError("Tiefenspeicherblock passt nicht zur gestoppten P-1400-Aufnahme.")
+    if (names not in (["CH1"], ["CH2"], ["CH1", "CH2"]) or rate is None
+            or type(count) is not int or not 0 < count * 2 <= MAX_CHANNEL_BYTES):
+        raise ProtocolError("Ungültige Kanal-, Abtastraten- oder Stichprobenangabe im Tiefenspeicher.")
+    sample_rate = float(rate[1]) * {"": 1, "k": 1e3, "K": 1e3, "M": 1e6}[rate[2]]
+    if not 0 < sample_rate < math.inf:
+        raise ProtocolError("Ungültige Abtastrate im Tiefenspeicher.")
+    seconds = [index / sample_rate for index in range(count)]
+    traces = []
+    for channel in channels:
+        data, cursor = section(cursor, count * 2)
+        offset, volts_per_count = channel_scaling(channel)
+        traces.append({
+            "Channel": int(channel["NAME"][-1]),
+            "Seconds": seconds,
+            "Volts": [((raw >> 3) - offset) * volts_per_count for (raw,) in struct.iter_unpack("<h", data)],
+        })
+    if cursor != len(payload):
+        raise ProtocolError("Zusätzliche Bytes hinter den Kanalblöcken des Tiefenspeichers.")
+    return traces
+
+
+def _payload_size(prefix: bytes, expected: int | None, maximum: int = MAX_HEADER_BYTES) -> int:
     if len(prefix) != LENGTH.size:
         raise ProtocolError("Unvollständiges 4-Byte-Längenpräfix.")
     size, = LENGTH.unpack(prefix)
     if expected is not None and size != expected:
         raise ProtocolError(f"Gemeldete CH1-Blocklänge {size} Byte, laut Header {expected} Byte erwartet.")
-    if expected is None and not 0 < size <= MAX_HEADER_BYTES:
-        raise ProtocolError(f"Ungültige Headerlänge ({size} Byte).")
+    if expected is None and not 0 < size <= maximum:
+        raise ProtocolError(f"Ungültige USB-Blocklänge ({size} Byte).")
     return size
 
 
 def _query(transport: BulkTransport, command: bytes, timeout_ms: int, expected: int | None = None) -> bytes:
-    LOG.info("Bulk OUT 0x%02X %r [%s]", OUT_ENDPOINT, command, command.hex(" "))
     deadline = time.monotonic() + timeout_ms / 1000
+    _send_query(transport, command, timeout_ms)
+    return _read_response(transport, command, deadline, expected)
+
+
+def _send_query(transport: BulkTransport, command: bytes, timeout_ms: int) -> None:
+    LOG.info("Bulk OUT 0x%02X %r [%s]", OUT_ENDPOINT, command, command.hex(" "))
     written = transport.bulk_write(command, timeout_ms)
     if written != len(command):
         raise ProtocolError(f"Bulk OUT hat {written} von {len(command)} Byte übertragen.")
 
+
+def _read_response(
+    transport: BulkTransport, command: bytes, deadline: float, expected: int | None = None,
+    *, exact: bool = False, maximum: int = MAX_HEADER_BYTES,
+) -> bytes:
+    # Length-bounded reads also keep consecutive queued replies separate.
+    exact = exact or command == HEADER_QUERY
     response = bytearray()
     end = None
     while end is None or len(response) < end:
-        remaining_ms = min(timeout_ms, math.ceil((deadline - time.monotonic()) * 1000))
+        remaining_ms = math.ceil((deadline - time.monotonic()) * 1000)
         if remaining_ms <= 0:
             raise ProtocolError(f"Timeout für {command!r} nach {len(response)} empfangenen Byte.")
         # SCREEN headers can end on a USB packet boundary without a short packet.
         # Read the first packet separately and use the declared length for the final request.
-        read_size = 64 if end is None and command == HEADER_QUERY else USB_READ_SIZE
-        if end is not None and command == HEADER_QUERY:
-            read_size = min(USB_READ_SIZE, end - len(response))
+        read_size = 64 if end is None and exact else USB_READ_SIZE
+        if end is not None and exact:
+            read_size = min(16 * USB_READ_SIZE, end - len(response))
         chunk = transport.bulk_read(read_size, remaining_ms)
         LOG.debug("Bulk IN 0x%02X %d Byte (angefordert %d)", IN_ENDPOINT, len(chunk), read_size)
         if not chunk:
             raise ProtocolError(f"Leere USB-Antwort für {command!r} nach {len(response)} Byte.")
         response.extend(chunk)
         if end is None and len(response) >= LENGTH.size:
-            end = LENGTH.size + _payload_size(response[:LENGTH.size], expected)
+            end = LENGTH.size + _payload_size(response[:LENGTH.size], expected, maximum)
     if len(response) != end:
         raise ProtocolError(f"USB-Block enthält {len(response) - end} Byte hinter der gemeldeten Länge.")
     LOG.info("Bulk IN 0x%02X %d Byte Nutzdaten", IN_ENDPOINT, end - LENGTH.size)

@@ -8,7 +8,7 @@ namespace DAQ.CalibrationStudio.Instruments;
 public sealed class PeakTechDevice()
     : InstrumentSession(DeviceKind.PeakTech, "PeakTech P 1400", "USB / libusb-win32",
         "SCREEN CH1/CH2 über Studio an Firmware V1.2.1 geprüft"),
-        IScopeDevice
+        IMemoryScopeDevice
 {
     private Process? _process;
     private Task<string>? _stderr;
@@ -16,7 +16,8 @@ public sealed class PeakTechDevice()
     private DeviceIdentity? _initialIdentity;
 
     protected override bool IsOpen => _process is { HasExited: false };
-    protected override DeviceCapability ConnectedCapabilities => DeviceCapability.Diagnostics | DeviceCapability.Scope;
+    protected override DeviceCapability ConnectedCapabilities =>
+        DeviceCapability.Diagnostics | DeviceCapability.Scope | DeviceCapability.ScopeMemory;
 
     public override async Task<IReadOnlyList<string>> DiscoverAsync(CancellationToken ct)
     {
@@ -76,15 +77,59 @@ public sealed class PeakTechDevice()
         return new ScopeCapture(DateTimeOffset.UtcNow, traces);
     }, ct);
 
+    public Task CaptureLiveAsync(bool checkStopped, Func<ScopeCapture, bool, ScopeSettings?, Task> publish, CancellationToken ct) =>
+        ExecuteAsync(async token =>
+        {
+            var process = _process ?? throw new IOException("P 1400 ist getrennt.");
+            token.ThrowIfCancellationRequested();
+            using var exchangeDeadline = new CancellationTokenSource(TimeSpan.FromSeconds(6));
+            Exception? publishError = null;
+            try
+            {
+                // A started batch must be drained before closing the bridge or sending another command.
+                await SendAsync(process, "capture-live", checkStopped, exchangeDeadline.Token).ConfigureAwait(false);
+                while (await ReplyAsync<LiveScreenFrame?>(process, _stderr!, exchangeDeadline.Token).ConfigureAwait(false) is { } frame)
+                {
+                    if (token.IsCancellationRequested || publishError is not null) continue;
+                    try
+                    {
+                        var capturedAt = DateTimeOffset.FromUnixTimeMilliseconds(frame.CapturedAtMs);
+                        await publish(new ScopeCapture(capturedAt, frame.Traces), frame.Running, frame.Settings)
+                            .ConfigureAwait(false);
+                    }
+                    catch (Exception error)
+                    {
+                        publishError = error;
+                    }
+                }
+            }
+            catch (OperationCanceledException error) when (exchangeDeadline.IsCancellationRequested)
+            {
+                throw new TimeoutException("P 1400 hat die Liveaufnahme nicht rechtzeitig beendet.", error);
+            }
+            token.ThrowIfCancellationRequested();
+            if (publishError is not null)
+                throw new InvalidOperationException("P-1400-Livebild konnte nicht verarbeitet werden.", publishError);
+        }, ct);
+
+    private sealed record LiveScreenFrame(ScopeTrace[] Traces, bool Running, ScopeSettings? Settings, long CapturedAtMs);
+
+    public Task<ScopeCapture> CaptureMemoryAsync(CancellationToken ct) => ExecuteAsync(async token =>
+    {
+        var traces = await RequestAsync<ScopeTrace[]>("capture-memory", null, token);
+        return new ScopeCapture(DateTimeOffset.UtcNow, traces) { Kind = ScopeCaptureKind.Memory };
+    }, ct);
+
+    public Task<byte[]> CaptureScreenshotAsync(CancellationToken ct) =>
+        ExecuteAsync(token => RequestAsync<byte[]>("capture-screenshot", null, token), ct);
+
     private async Task<T> RequestAsync<T>(string operation, object? argument, CancellationToken ct)
     {
         var process = _process ?? throw new IOException("P 1400 ist getrennt.");
         try
         {
-            var message = JsonSerializer.Serialize(new { operation, argument });
-            await process.StandardInput.WriteLineAsync(message.AsMemory(), ct);
-            await process.StandardInput.FlushAsync(ct);
-            return await ReplyAsync<T>(process, _stderr!, ct);
+            await SendAsync(process, operation, argument, ct).ConfigureAwait(false);
+            return await ReplyAsync<T>(process, _stderr!, ct).ConfigureAwait(false);
         }
         catch (OperationCanceledException)
         {
@@ -93,15 +138,22 @@ public sealed class PeakTechDevice()
         }
     }
 
+    private static async Task SendAsync(Process process, string operation, object? argument, CancellationToken ct)
+    {
+        var message = JsonSerializer.Serialize(new { operation, argument });
+        await process.StandardInput.WriteLineAsync(message.AsMemory(), ct).ConfigureAwait(false);
+        await process.StandardInput.FlushAsync(ct).ConfigureAwait(false);
+    }
+
     private static async Task<T> ReplyAsync<T>(Process process, Task<string> stderr, CancellationToken ct)
     {
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
         timeout.CancelAfter(TimeSpan.FromSeconds(25));
         try
         {
-            var line = await process.StandardOutput.ReadLineAsync(timeout.Token);
+            var line = await process.StandardOutput.ReadLineAsync(timeout.Token).ConfigureAwait(false);
             if (line is null)
-                throw new IOException($"PeakTech-Hilfsprozess beendet. {(await stderr.WaitAsync(timeout.Token)).Trim()}");
+                throw new IOException($"PeakTech-Hilfsprozess beendet. {(await stderr.WaitAsync(timeout.Token).ConfigureAwait(false)).Trim()}");
             using var document = JsonDocument.Parse(line);
             var root = document.RootElement;
             var error = root.GetProperty("error");
@@ -158,6 +210,15 @@ public sealed class PeakTechDevice()
                 return candidate;
             var py = Path.Combine(folder, "py.exe");
             if (launcher is null && File.Exists(py)) launcher = py;
+        }
+        var perUserPython = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Python");
+        if (Directory.Exists(perUserPython))
+        {
+            var installed = Directory.EnumerateDirectories(perUserPython, "pythoncore-3.*")
+                .Order(StringComparer.OrdinalIgnoreCase)
+                .Select(folder => Path.Combine(folder, "python.exe"))
+                .LastOrDefault(File.Exists);
+            if (installed is not null) return installed;
         }
         if (launcher is not null)
         {

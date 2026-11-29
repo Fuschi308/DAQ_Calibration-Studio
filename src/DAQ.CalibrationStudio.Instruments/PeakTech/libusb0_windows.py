@@ -152,13 +152,6 @@ def _find_devices(dll: c.CDLL) -> list[c.POINTER(_Device)]:
     return matches
 
 
-def _find_device(dll: c.CDLL) -> c.POINTER(_Device):
-    matches = _find_devices(dll)
-    if len(matches) != 1:
-        raise UsbError(f"Genau ein Gerät mit {VID:04X}:{PID:04X} erwartet, {len(matches)} gefunden.")
-    return matches[0]
-
-
 def _find_interface(device: _Device) -> int:
     matches = []
     if device.config:
@@ -209,55 +202,67 @@ class _BulkSession:
         return buffer.raw[:count]
 
 
+def _read_string(dll: c.CDLL, handle: int, index: int, name: str) -> str:
+    if not index:
+        return ""
+    buffer = c.create_string_buffer(256)
+    size = _check(dll, dll.usb_get_string_simple(handle, index, buffer, len(buffer)), name)
+    return buffer.raw[:size].decode("ascii")
+
+
+def _scope_candidates(dll: c.CDLL) -> Iterator[tuple[str, c.POINTER(_Device), int]]:
+    devices = _find_devices(dll)
+    for device in devices:
+        try:
+            interface = _find_interface(device.contents)
+        except UsbError:
+            # The generator in PC mode can share the scope's VID/PID.
+            if len(devices) == 1:
+                raise
+            continue
+        descriptor = device.contents.descriptor
+        handle = dll.usb_open(device)
+        if not handle:
+            if len(devices) == 1:
+                raise UsbError(_error(dll, "USB-Gerät öffnen"))
+            continue
+        try:
+            if len(devices) > 1:
+                product = _read_string(dll, handle, descriptor.iProduct, "USB-Produkt lesen")
+                if product.strip().casefold() != "oscilloscope":
+                    continue
+            serial = _read_string(dll, handle, descriptor.iSerialNumber, "USB-Serienstring lesen")
+        except (UsbError, UnicodeError):
+            if len(devices) == 1:
+                raise
+            continue
+        finally:
+            dll.usb_close(handle)
+        if serial:
+            yield serial, device, interface
+
+
 def discover_p1400() -> list[str]:
-    """Enumerate the descriptor without claiming the scope interface."""
+    """List USB serial numbers without claiming an interface."""
     dll = _load_dll()
-    matches = _find_devices(dll)
-    if len(matches) > 1:
-        raise UsbError("Mehrere P-1400-Geräte erkannt. Für diese Sitzung nur das Zielgerät anschließen.")
-    if not matches:
-        return []
-    device = matches[0]
-    _find_interface(device.contents)
-    serial_index = device.contents.descriptor.iSerialNumber
-    if not serial_index:
-        raise UsbError("Im USB-Gerätedeskriptor fehlt der Serienstring-Index.")
-    handle = dll.usb_open(device)
-    if not handle:
-        raise UsbError(_error(dll, "USB-Gerät öffnen"))
-    try:
-        buffer = c.create_string_buffer(256)
-        count = _check(dll, dll.usb_get_string_simple(handle, serial_index, buffer, len(buffer)),
-                       "USB-Serienstring lesen")
-        return [buffer.raw[:count].decode("ascii")]
-    finally:
-        dll.usb_close(handle)
+    return [serial for serial, _, _ in _scope_candidates(dll)]
 
 
 @contextmanager
 def open_p1400(expected_serial: str) -> Iterator[_BulkSession]:
     dll = _load_dll()
-    device = _find_device(dll)
-    interface = _find_interface(device.contents)
-    serial_index = device.contents.descriptor.iSerialNumber
-    if not serial_index:
-        raise UsbError("Im USB-Gerätedeskriptor fehlt der Serienstring-Index.")
-
+    matches = [(device, interface) for serial, device, interface in _scope_candidates(dll)
+               if serial == expected_serial]
+    if len(matches) != 1:
+        raise UsbError(f"Genau ein Oszilloskop mit Seriennummer {expected_serial!r} erwartet, {len(matches)} gefunden.")
+    device, interface = matches[0]
     handle = dll.usb_open(device)
     if not handle:
         raise UsbError(_error(dll, "USB-Gerät öffnen"))
     try:
-        LOG.debug("USB GET_DESCRIPTOR für Stringindex 0 und %d (Serienstring)", serial_index)
-        buffer = c.create_string_buffer(256)
-        result = dll.usb_get_string_simple(handle, serial_index, buffer, len(buffer))
-        count = _check(dll, result, "USB-Serienstring lesen")
-        serial = buffer.raw[:count].decode("ascii", errors="replace")
-        if serial != expected_serial:
-            raise UsbError(f"USB-Serienstring {serial!r}, erwartet wurde {expected_serial!r}.")
-
         result = dll.usb_claim_interface(handle, interface)
         _check(dll, result, f"USB-Interface {interface} beanspruchen")
-        LOG.info("USB %04X:%04X · %s · Interface %d", VID, PID, serial, interface)
+        LOG.info("USB %04X:%04X · %s · Interface %d", VID, PID, expected_serial, interface)
         transport = _BulkSession(dll, handle)
         try:
             yield transport

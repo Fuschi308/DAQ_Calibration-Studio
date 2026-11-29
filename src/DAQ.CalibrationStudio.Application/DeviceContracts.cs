@@ -21,7 +21,8 @@ public enum DeviceCapability
     Route = 256,
     DigitalOutput = 512,
     RawStreaming = 1024,
-    SetpointOnly = 2048, AcquisitionControl = 4096
+    SetpointOnly = 2048, AcquisitionControl = 4096,
+    ScopeMemory = 32768
 }
 
 public sealed record DeviceIdentity(string Model, string? Serial = null, string? Firmware = null, string? Revision = null);
@@ -78,11 +79,21 @@ public interface IWaveformGenerator : IDeviceSession
 public sealed record ScopeSettings(
     double TimePerDiv, double VoltsPerDiv1, double VoltsPerDiv2,
     int TriggerChannel, double TriggerLevel, bool Rising,
-    string Coupling1 = "DC", string Coupling2 = "DC", bool Show1 = true, bool Show2 = true);
+    string Coupling1 = "DC", string Coupling2 = "DC", bool Show1 = true, bool Show2 = true)
+{
+    public bool? Running { get; init; }
+    public string? Probe1 { get; init; }
+    public string? Probe2 { get; init; }
+    public string? AcquisitionMode { get; init; }
+}
 
 public enum ScopeAction { Run, Stop, Single }
+public enum ScopeCaptureKind { Screen, Memory }
 public sealed record ScopeTrace(int Channel, double[] Seconds, double[] Volts, double[]? MinimumVolts = null, double[]? MaximumVolts = null);
-public sealed record ScopeCapture(DateTimeOffset Time, IReadOnlyList<ScopeTrace> Traces);
+public sealed record ScopeCapture(DateTimeOffset Time, IReadOnlyList<ScopeTrace> Traces)
+{
+    public ScopeCaptureKind Kind { get; init; }
+}
 
 public interface IScopeDevice : IDeviceSession
 {
@@ -90,6 +101,11 @@ public interface IScopeDevice : IDeviceSession
     Task ConfigureScopeAsync(ScopeSettings settings, CancellationToken ct);
     Task ControlScopeAsync(ScopeAction action, CancellationToken ct);
     Task<ScopeCapture> CaptureAsync(CancellationToken ct);
+}
+
+public interface IMemoryScopeDevice : IScopeDevice
+{
+    Task<ScopeCapture> CaptureMemoryAsync(CancellationToken ct);
 }
 
 public interface IDaqDevice : IDeviceSession
