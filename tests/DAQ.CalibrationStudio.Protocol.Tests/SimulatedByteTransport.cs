@@ -93,13 +93,30 @@ public sealed class SimulatedByteTransport : IByteTransport
         {
             if (request[4] != 0 || request[5] != 2 || request[6] != 4) throw new InvalidDataException("Invalid synthetic float write layout.");
             float value = BitConverter.Int32BitsToSingle(BinaryPrimitives.ReadInt32BigEndian(request.AsSpan(7, 4)));
-            if (!float.IsFinite(value) || value < 0 || value > 24) throw new InvalidDataException("Synthetic setpoint out of range.");
+            float maximum = FirmwareRaw == 0x0030 ? 24_000 : 24;
+            if (!float.IsFinite(value) || value < 0 || value > maximum) throw new InvalidDataException("Synthetic setpoint out of range.");
             _outputSetpoint = value;
             response = SgProtocol.Frame(1, request[1], request.AsSpan(2, 4));
         }
-        else throw new InvalidDataException("Unsupported synthetic operation. Mode and switch writes have no verified semantics.");
+        else if (request[1] == SgProtocol.WriteWord && request.Length == 8 && FirmwareRaw == 0x0030)
+        {
+            ushort value = BinaryPrimitives.ReadUInt16BigEndian(request.AsSpan(4, 2));
+            switch (register)
+            {
+                case SgProtocol.OutputMode when value is 0x0100 or 0x0200:
+                    OutputModeRaw = (ushort)(value | 1);
+                    break;
+                case SgProtocol.OutputSwitch when value is 0x0101 or 0x0102:
+                    OutputSwitchRaw = value;
+                    break;
+                default:
+                    throw new InvalidDataException("Unsupported synthetic word write.");
+            }
+            response = request.ToArray();
+        }
+        else throw new InvalidDataException("Unsupported synthetic operation.");
 
-        if (fault == Fault.WrongWriteAck && request[1] == SgProtocol.WriteFloat)
+        if (fault == Fault.WrongWriteAck && request[1] is SgProtocol.WriteFloat or SgProtocol.WriteWord)
         {
             response[5] ^= 1;
             response = SgProtocol.Frame(1, response[1], response.AsSpan(2, 4));

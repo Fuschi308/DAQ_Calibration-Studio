@@ -3,6 +3,8 @@ using CommunityToolkit.Mvvm.Input;
 using DAQ.CalibrationStudio.App.Controls;
 using DAQ.CalibrationStudio.Application;
 using DAQ.CalibrationStudio.Domain;
+using DAQ.CalibrationStudio.Instruments;
+using Fnirsi.SG004A;
 
 namespace DAQ.CalibrationStudio.App.ViewModels;
 
@@ -14,20 +16,27 @@ public sealed partial class DeviceSourceViewModel(DevicesViewModel page, StudioS
     private long lastSequence = -1;
     private bool reading;
     private SourceReading? readback;
-    private CancellationTokenSource? auto;
+    private ushort? outputModeRaw;
+    private OutputState reportedOutput;
 
-    public IReadOnlyList<string> Modes { get; } = ["Spannung", "Strom"];
     public Quantity SelectedQuantity => Mode == "Strom" ? Quantity.Current : Quantity.Voltage;
-    public bool CanSelectMode => page.Simulation && CanProgram && readback?.Output != OutputState.On;
-    public bool CanToggle => page.Can(DeviceKind.Fnirsi, DeviceCapability.AnalogSource);
-    public bool CanProgram => CanToggle || page.Can(DeviceKind.Fnirsi, DeviceCapability.SetpointOnly) && readback is not null;
-    public string AutoText => auto is null ? "Sequenz starten" : "Sequenz stoppen";
-    public string OutputText => readback?.Output switch
+    public bool CanProgram => page.Can(DeviceKind.Fnirsi, DeviceCapability.SetpointOnly) && readback is not null;
+    public bool HasOutputControl => session.Devices.Active.Source.Status.Has(DeviceCapability.AnalogSource);
+    public bool CanSelectOutputMode => page.Can(DeviceKind.Fnirsi, DeviceCapability.AnalogSource)
+        && reportedOutput == OutputState.Off;
+    private bool CanToggleOutput() => page.Can(DeviceKind.Fnirsi, DeviceCapability.AnalogSource)
+        && (reportedOutput == OutputState.On || reportedOutput == OutputState.Off && readback?.Confirmed is not null);
+    public string OperatingMode => readback is not null ? Mode
+        : outputModeRaw is ushort raw ? $"Ausgangsmodus 0x{raw:X4} · Spannung oder Aktivstrom für Sollwerte wählen."
+        : "Warte auf Betriebsart.";
+    public string OutputText => reportedOutput switch
     {
-        OutputState.Off => "Ausgang einschalten",
-        OutputState.On => "Ausgang ausschalten",
-        _ => "Ausgang unbekannt"
+        OutputState.On => "Gerät meldet Ausgang EIN",
+        OutputState.Off => "Gerät meldet Ausgang AUS",
+        _ => "Ausgangsschaltzustand unbekannt"
     };
+    public string ToggleOutputText => reportedOutput == OutputState.On ? "Ausschalten" : "Einschalten";
+    public IReadOnlyList<string> OutputModes { get; } = ["Spannung", "Strom"];
     public string RequestedText => Present(readback?.Requested);
     public string ConfirmedText => Present(readback?.Confirmed);
     public string IndependentText => Present(readback?.IndependentReference);
@@ -39,12 +48,19 @@ public sealed partial class DeviceSourceViewModel(DevicesViewModel page, StudioS
         .Select(value => new SourceQuickPoint(Presentation.Value((double)value, SelectedQuantity, "0"), value)).ToArray();
 
     [ObservableProperty] private string mode = "Spannung";
+    [ObservableProperty] private string selectedOutputMode = "Spannung";
     [ObservableProperty] private string? channelId = "AI-V1";
     [ObservableProperty] private decimal? setpoint = 5;
-    [ObservableProperty] private decimal? autoDwell = 1;
-    [ObservableProperty] private bool autoRepeat;
+    [ObservableProperty] private string measuredInputText = "-";
+    [ObservableProperty] private string inputModeText = "Warte auf Gerätedaten.";
+    [ObservableProperty] private string outputRegisters = "-";
+    [ObservableProperty, NotifyPropertyChangedFor(nameof(HasRawOutput))]
+    private string rawOutputText = "";
     [ObservableProperty] private Fact[] channelReadings = [];
-    [ObservableProperty] private ChartSeries[] chart = [];
+    [ObservableProperty, NotifyPropertyChangedFor(nameof(HasDaqChart))] private ChartSeries[] chart = [];
+
+    public bool HasRawOutput => RawOutputText.Length > 0;
+    public bool HasDaqChart => Chart.Length > 0;
 
     partial void OnModeChanged(string value)
     {
@@ -52,8 +68,6 @@ public sealed partial class DeviceSourceViewModel(DevicesViewModel page, StudioS
         OnPropertyChanged(nameof(ChannelIds));
         OnPropertyChanged(nameof(QuickPoints));
         ChannelId = ids[0];
-        if (page.Simulation && SelectedQuantity == Quantity.Voltage && Setpoint > 10)
-            Setpoint = 10;
     }
 
     partial void OnChannelIdChanged(string? value) => RefreshChannel();
@@ -61,39 +75,81 @@ public sealed partial class DeviceSourceViewModel(DevicesViewModel page, StudioS
     internal void RefreshAvailability()
     {
         if (!session.Devices.Active.Source.Status.Connected)
-            SetReading(null);
+            ClearReadings();
         RaiseAvailability();
     }
 
     private void RaiseAvailability()
     {
-        OnPropertyChanged(nameof(CanSelectMode));
-        OnPropertyChanged(nameof(CanToggle));
         OnPropertyChanged(nameof(CanProgram));
+        OnPropertyChanged(nameof(HasOutputControl));
+        OnPropertyChanged(nameof(CanSelectOutputMode));
         ApplyCommand.NotifyCanExecuteChanged();
         QuickPointCommand.NotifyCanExecuteChanged();
+        ChangeOutputModeCommand.NotifyCanExecuteChanged();
         ToggleOutputCommand.NotifyCanExecuteChanged();
-        AutoCommand.NotifyCanExecuteChanged();
     }
 
-    private void SetReading(SourceReading? value)
+    private void SetReading(SourceReading? value, ushort? reportedMode = null)
     {
-        if (readback == value) return;
+        if (readback == value && outputModeRaw == reportedMode) return;
+        var previousQuantity = readback?.Quantity;
         readback = value;
-        if (!page.Simulation && value is not null)
+        outputModeRaw = reportedMode;
+        if (value is not null)
             Mode = value.Quantity == Quantity.Current ? "Strom" : "Spannung";
-        OnPropertyChanged(nameof(OutputText));
+        if (value is not null && readback?.Quantity != previousQuantity)
+            SelectedOutputMode = Mode;
+        OnPropertyChanged(nameof(OperatingMode));
         OnPropertyChanged(nameof(RequestedText));
         OnPropertyChanged(nameof(ConfirmedText));
         OnPropertyChanged(nameof(IndependentText));
         RaiseAvailability();
     }
 
+    private void SetInput(FnirsiInputReading? reading)
+    {
+        if (reading is not { } input)
+        {
+            MeasuredInputText = "-";
+            InputModeText = "Warte auf Gerätedaten.";
+            return;
+        }
+
+        // The upper byte identifies the input signal type in register 40002.
+        var (mode, unit) = (input.ModeRaw >> 8) switch
+        {
+            1 => ("Strom", "mA"),
+            2 => ("Spannung", "V"),
+            // Frequency variants and thermocouple units depend on the selected submode.
+            3 when (input.ModeRaw & 0xFF) == 0 => ("Frequenz", "Hz"),
+            4 when (input.ModeRaw & 0xF) == 1 => ("Millivolt", "mV"),
+            5 when (input.ModeRaw & 0xFF) == 0 => ("Widerstand", "Ω"),
+            _ => ("Gerätewert", "")
+        };
+        if (input.ShowRawValue) unit = "";
+        MeasuredInputText = input.Value.HasValue && unit.Length > 0
+            ? $"{Presentation.Number(input.Value)} {unit}"
+            : Presentation.Number(input.Value);
+        InputModeText = input.Value is null ? "Eingangsmodus hat gewechselt."
+            : $"{mode} · 0x{input.ModeRaw:X4}{(unit.Length == 0 ? " · Registerwert" : "")}";
+    }
+
+    private void ClearReadings()
+    {
+        SetInput(null);
+        SetReading(null);
+        SetReportedOutput(OutputState.Unknown);
+        OutputRegisters = "-";
+        RawOutputText = "";
+        lastPoll = default;
+    }
+
     public void Tick()
     {
         if (!session.Devices.Active.Source.Status.Connected)
-            SetReading(null);
-        else if (!session.Busy && !reading && DateTimeOffset.UtcNow - lastPoll > TimeSpan.FromSeconds(page.Simulation ? 0.5 : 3))
+            ClearReadings();
+        else if (!session.Busy && !reading && DateTimeOffset.UtcNow - lastPoll > TimeSpan.FromSeconds(3))
         {
             lastPoll = DateTimeOffset.UtcNow;
             _ = PollAsync();
@@ -113,27 +169,56 @@ public sealed partial class DeviceSourceViewModel(DevicesViewModel page, StudioS
         try
         {
             SourceReading? current = null;
+            FnirsiPanelReading? panel = null;
             await session.Devices.TryPollAsync(async (equipment, ct) =>
             {
-                if (equipment.Source.Status.Connected)
+                if (!equipment.Source.Status.Connected)
+                    return;
+                if (equipment.Source is FnirsiDevice device)
+                    panel = await device.ReadPanelAsync(ct);
+                else
                     current = await equipment.Source.ReadAsync(ct);
             }, session.LifetimeToken);
-            if (current is not null) SetReading(current);
+            if (panel is not null)
+            {
+                SetPanel(panel);
+            }
+            else if (current is not null)
+                SetReading(current);
         }
         catch (OperationCanceledException) { }
         catch (Exception error)
         {
-            SetReading(null);
+            ClearReadings();
             session.LogDevice("FNIRSI", error.Message);
         }
         finally { reading = false; }
+    }
+
+    private void SetPanel(FnirsiPanelReading panel)
+    {
+        SetInput(panel.Input);
+        SetReading(panel.Output, panel.OutputModeRaw);
+        SetReportedOutput(panel.ReportedOutput);
+        RawOutputText = panel.RawOutputValue is float raw
+            ? $"Register 40006 · {Presentation.Number(raw, "0.####")} · Rohwert" : "";
+        OutputRegisters = $"40003: 0x{panel.OutputModeRaw:X4} · 40008: 0x{panel.OutputSwitchRaw:X4}";
+    }
+
+    private void SetReportedOutput(OutputState value)
+    {
+        if (value == reportedOutput) return;
+        reportedOutput = value;
+        OnPropertyChanged(nameof(OutputText));
+        OnPropertyChanged(nameof(ToggleOutputText));
+        RaiseAvailability();
     }
 
     private void RefreshChannel()
     {
         var id = ChannelId;
         var latest = session.Measurements.Latest;
-        if (id is null || latest is not MeasurementTick tick || tick.Simulated != page.Simulation
+        if (id is null || latest is not MeasurementTick tick || tick.Simulated != session.Devices.Active.Simulated
             || !session.Devices.Active.Daq.Status.Connected || !ChannelIds.Contains(id))
         {
             ChannelReadings = [];
@@ -146,9 +231,7 @@ public sealed partial class DeviceSourceViewModel(DevicesViewModel page, StudioS
         [
             new("DAQ-Istwert", Presentation.Value(sample?.Corrected, channel)),
             new("DAQ-Sollwert", Presentation.Value(sample?.Setpoint, channel)),
-            new("Abweichung", Presentation.Value(sample?.Corrected - sample?.Setpoint, channel)),
-            new("Prüfadapter", page.Simulation
-                ? session.Simulator.Daq.SelectedRoute ?? "Nicht zugeordnet" : "Anschluss am Prüfaufbau")
+            new("Abweichung", Presentation.Value(sample?.Corrected - sample?.Setpoint, channel))
         ];
         Chart = Presentation.HistoryChart(session.Measurements.Snapshot(tick.Frame.Time.AddSeconds(-12)), channel, 0, "Soll / Ist");
     }
@@ -166,139 +249,77 @@ public sealed partial class DeviceSourceViewModel(DevicesViewModel page, StudioS
     private async Task ProgramAsync(double value)
     {
         var quantity = SelectedQuantity;
-        var channel = ChannelId;
         SourceReading? result = null;
         await session.PerformAsync(async () =>
         {
-            var simulated = page.Simulation;
-            if (!simulated && !await session.Files.ConfirmAsync("FNIRSI-Sollwert programmieren",
-                $"{Presentation.Value(value, quantity, "0.000")}. Der Ausgangszustand ist unbekannt. " +
+            if (!await session.Files.ConfirmAsync("FNIRSI-Sollwert programmieren",
+                $"{Presentation.Value(value, quantity, "0.000")}. {OutputText}. " +
                 "Wenn der Ausgang am Gerät aktiv ist, ändert sich das Signal sofort. Anschluss, Messbereich und aktiven Modus am Gerät prüfen.",
                 "Sollwert senden"))
                 return;
             await session.Devices.UseAsync(async (equipment, ct) =>
             {
-                if (equipment.Simulated != simulated) throw new InvalidOperationException("Gerätemodus hat sich geändert.");
-                if (equipment.Simulated)
-                {
-                    equipment.Require(DeviceKind.Fnirsi, DeviceCapability.AnalogSource);
-                    var actual = await equipment.Source.ReadAsync(ct);
-                    if (actual.Output == OutputState.Off && channel is not null && equipment.Daq.Status.Connected)
-                        await equipment.Daq.SetRouteAsync(channel, ct);
-                    result = await equipment.Source.ApplyAsync(quantity, value, actual.Output == OutputState.On, ct);
-                }
-                else
-                {
-                    equipment.Require(DeviceKind.Fnirsi, DeviceCapability.SetpointOnly);
-                    var actual = await equipment.Source.ReadAsync(ct);
-                    if (actual.Quantity != quantity)
-                        throw new InvalidOperationException("Der Modus am Gerät hat sich geändert. Sollwert erneut prüfen.");
-                    result = await ((IManualSetpointSource)equipment.Source).WriteSetpointAsync(quantity, value, ct);
-                }
+                equipment.Require(DeviceKind.Fnirsi, DeviceCapability.SetpointOnly);
+                var actual = await equipment.Source.ReadAsync(ct);
+                if (actual.Quantity != quantity)
+                    throw new InvalidOperationException("Der Modus am Gerät hat sich geändert. Sollwert erneut prüfen.");
+                result = await ((IManualSetpointSource)equipment.Source).WriteSetpointAsync(quantity, value, ct);
             }, session.LifetimeToken);
             session.LogDevice("FNIRSI", "Sollwert programmiert und aus dem Register zurückgelesen.");
             session.Say("Geräte-Sollwert zurückgelesen.");
         }, exclusive: true);
-        if (result is not null) SetReading(result);
+        if (result is not null)
+        {
+            SetReading(result);
+            SetReportedOutput(result.Output);
+            RawOutputText = "";
+        }
         RefreshAvailability();
     }
 
-    [RelayCommand(CanExecute = nameof(CanToggle))]
-    private async Task ToggleOutputAsync()
+    [RelayCommand(CanExecute = nameof(CanSelectOutputMode))]
+    private async Task ChangeOutputModeAsync()
     {
-        if (Setpoint is not decimal value) return;
-        var quantity = SelectedQuantity;
-        var channel = ChannelId;
-        SourceReading? result = null;
+        var quantity = SelectedOutputMode == "Strom" ? Quantity.Current : Quantity.Voltage;
+        FnirsiPanelReading? panel = null;
         await page.PerformAsync(async (equipment, ct) =>
         {
             equipment.Require(DeviceKind.Fnirsi, DeviceCapability.AnalogSource);
-            var current = await equipment.Source.ReadAsync(ct);
-            if (current.Output == OutputState.On)
-            {
-                var off = await equipment.Source.DisableAsync(ct);
-                if (off != OutputState.Off) throw new IOException("FNIRSI meldet den Ausgang nicht als AUS.");
-                result = await equipment.Source.ReadAsync(ct);
-            }
-            else if (current.Output == OutputState.Off)
-            {
-                if (channel is not null && equipment.Simulated && equipment.Daq.Status.Connected)
-                    await equipment.Daq.SetRouteAsync(channel, ct);
-                result = await equipment.Source.ApplyAsync(quantity, (double)value, true, ct);
-            }
-            else
-            {
-                throw new InvalidOperationException("FNIRSI-Ausgangszustand ist unbekannt.");
-            }
+            var device = (FnirsiDevice)equipment.Source;
+            await device.SetOutputModeAsync(quantity, ct);
+            panel = await device.ReadPanelAsync(ct);
         });
-        if (result is not null) SetReading(result);
+        if (panel is not null) SetPanel(panel);
     }
 
-    private bool CanRunAuto() => auto is not null || page.Simulation &&
-        page.Can(DeviceKind.Fnirsi, DeviceCapability.AnalogSource) && page.Can(DeviceKind.Daq, DeviceCapability.Route);
-
-    [RelayCommand(CanExecute = nameof(CanRunAuto), AllowConcurrentExecutions = true)]
-    private async Task AutoAsync()
+    [RelayCommand(CanExecute = nameof(CanToggleOutput))]
+    private async Task ToggleOutputAsync()
     {
-        if (auto is not null)
+        var enable = reportedOutput == OutputState.Off;
+        var displayed = readback;
+        FnirsiPanelReading? panel = null;
+        await session.PerformAsync(async () =>
         {
-            auto.Cancel();
-            return;
-        }
-        if (ChannelId is not { } channel || AutoDwell is not decimal dwell || dwell is < 0.1m or > 600)
-        {
-            session.Say("Prüfkanal und Verweilzeit zwischen 0,1 und 600 Sekunden wählen.");
-            return;
-        }
-        var quantity = SelectedQuantity;
-        var points = QuickPoints.Select(point => (double)point.Value).ToArray();
-        var repeat = AutoRepeat;
-        using var control = CancellationTokenSource.CreateLinkedTokenSource(session.LifetimeToken);
-        auto = control;
-        OnPropertyChanged(nameof(AutoText));
-        AutoCommand.NotifyCanExecuteChanged();
-        try
-        {
-            await page.PerformAsync(async (equipment, ct) =>
+            if (enable && !await session.Files.ConfirmAsync("FNIRSI-Ausgang einschalten",
+                $"{ConfirmedText}. Anschluss und Messbereich am Prüfaufbau prüfen.", "Ausgang einschalten"))
+                return;
+            await session.Devices.UseAsync(async (equipment, ct) =>
             {
-                if (!equipment.Simulated) throw new InvalidOperationException("Automatische FNIRSI-Punktfolge ist auf die Simulation begrenzt.");
-                try
+                equipment.Require(DeviceKind.Fnirsi, DeviceCapability.AnalogSource);
+                var device = (FnirsiDevice)equipment.Source;
+                if (enable)
                 {
-                    if (await equipment.Source.DisableAsync(control.Token) != OutputState.Off)
-                        throw new IOException("Ausgangszustand konnte nicht bestätigt werden.");
-                    await equipment.Daq.SetRouteAsync(channel, control.Token);
-                    do
-                    {
-                        foreach (var point in points)
-                        {
-                            var next = await equipment.Source.ApplyAsync(quantity, point, true, control.Token);
-                            await Avalonia.Threading.Dispatcher.UIThread.InvokeAsync(() => SetReading(next));
-                            for (var remaining = (double)dwell; remaining > 1e-9;)
-                            {
-                                var interval = Math.Min(0.10, remaining);
-                                await equipment.DelayAsync(interval, control.Token);
-                                var frame = await equipment.Daq.ReadFrameAsync(control.Token);
-                                session.Measurements.Publish(frame, true);
-                                remaining -= interval;
-                            }
-                        }
-                    } while (repeat);
+                    var actual = await device.ReadAsync(ct);
+                    if (displayed is null || actual.Confirmed is null || actual.Quantity != displayed.Quantity
+                        || actual.Confirmed != displayed.Confirmed || actual.Output != OutputState.Off)
+                        throw new InvalidOperationException("FNIRSI-Einstellungen haben sich geändert. Ausgangswerte erneut prüfen.");
+                    await device.EnableAsync(ct);
                 }
-                catch (OperationCanceledException) when (control.IsCancellationRequested) { }
-                finally
-                {
-                    if (await equipment.Source.DisableAsync(CancellationToken.None) != OutputState.Off)
-                        throw new IOException("Der Ausgangszustand der Simulation ist unbekannt.");
-                    var final = await equipment.Source.ReadAsync(CancellationToken.None);
-                    await Avalonia.Threading.Dispatcher.UIThread.InvokeAsync(() => SetReading(final));
-                }
-            });
-        }
-        finally
-        {
-            auto = null;
-            OnPropertyChanged(nameof(AutoText));
-            RaiseAvailability();
-        }
+                else
+                    await device.DisableAsync(ct);
+                panel = await device.ReadPanelAsync(ct);
+            }, session.LifetimeToken);
+        }, exclusive: true);
+        if (panel is not null) SetPanel(panel);
     }
 }

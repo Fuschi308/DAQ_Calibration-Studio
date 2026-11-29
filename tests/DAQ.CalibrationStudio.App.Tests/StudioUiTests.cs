@@ -10,6 +10,7 @@ using DAQ.CalibrationStudio.App;
 using DAQ.CalibrationStudio.App.Services;
 using DAQ.CalibrationStudio.App.ViewModels;
 using DAQ.CalibrationStudio.App.Views;
+using DAQ.CalibrationStudio.Simulation;
 using DAQ.CalibrationStudio.Domain;
 using Microsoft.Extensions.DependencyInjection;
 using Xunit;
@@ -26,7 +27,7 @@ public static class TestApp
 public class StudioUiTests
 {
     [AvaloniaFact]
-    public async Task Simulation_navigation_bindings_and_rendering()
+    public async Task Hardware_navigation_bindings_and_rendering()
     {
         var directory = Path.Combine(Path.GetTempPath(), "daq-ui-test-" + Guid.NewGuid().ToString("N"));
         await using var services = App.CreateServices(new StudioPaths(["--data-dir", directory]));
@@ -39,15 +40,10 @@ public class StudioUiTests
             await shell.InitializeAsync(startTimer: false);
             shell.Refresh();
             Assert.False(window.FindControl<Control>("ApprovalOverlay")!.IsVisible);
-            Assert.True(shell.IsSimulated);
-            Assert.All(shell.Devices, d => Assert.NotEqual("Getrennt", d.StatusText));
-            Assert.True(shell.CanTopAction);
+            Assert.All(shell.Devices, d => Assert.Equal("Getrennt", d.StatusText));
+            Assert.False(shell.CanTopAction);
             Assert.Equal(6, shell.Navigation.Count);
-            for (var i = 0; i < 80 && session.Measurements.Latest is null; i++) await Task.Delay(100);
-            Assert.NotNull(session.Measurements.Latest);
-            shell.Refresh();
-            var overview = services.GetRequiredService<OverviewViewModel>();
-            Assert.Contains(overview.Rows, row => row.Measured != "—");
+            Assert.Null(session.Measurements.Latest);
 
             foreach (var nav in shell.Navigation)
             {
@@ -65,7 +61,7 @@ public class StudioUiTests
             await Task.Delay(700);
             var settingsView = Assert.Single(window.GetVisualDescendants().OfType<SettingsView>());
             var settings = services.GetRequiredService<SettingsViewModel>();
-            var labels = new[] { "Allgemein", "Kalibrierung und Geräte", "Grenzwerte", "Referenzgeräte", "Simulation", "Datenspeicherung", "Architektur" };
+            var labels = new[] { "Allgemein", "Kalibrierung und Geräte", "Grenzwerte", "Referenzgeräte", "Datenspeicherung", "Architektur" };
             for (var i = 0; i < settings.Sections.Count; i++)
             {
                 settings.Section = settings.Sections[i];
@@ -83,7 +79,7 @@ public class StudioUiTests
             shell.NavigateCommand.Execute(shell.Navigation[2]);
             shell.Refresh();
             Assert.NotEmpty(live.Statistics);
-            Assert.Contains("Sequenz", live.Status);
+            Assert.Contains("Warte auf Datenblöcke", live.Status);
 
             // Each frame exercises real Avalonia layout and Skia rendering at the requested sizes/themes.
             foreach (var light in new[] { false, true })
@@ -95,7 +91,12 @@ public class StudioUiTests
                 await Task.Delay(150);
                 Assert.Equal(size.Width, window.Bounds.Width);
                 Assert.Equal(size.Height, window.Bounds.Height);
-                foreach (var nav in shell.Navigation)
+                Assert.All(shell.Devices, d => Assert.Equal("Getrennt", d.StatusText));
+            Assert.False(shell.CanTopAction);
+            Assert.Equal(6, shell.Navigation.Count);
+            Assert.Null(session.Measurements.Latest);
+
+            foreach (var nav in shell.Navigation)
                 {
                     shell.NavigateCommand.Execute(nav);
                     shell.Refresh();
@@ -123,7 +124,10 @@ public class StudioUiTests
     public async Task Simulated_calibration_approval_and_history_flow()
     {
         var directory = Path.Combine(Path.GetTempPath(), "daq-ui-test-" + Guid.NewGuid().ToString("N"));
-        await using var services = App.CreateServices(new StudioPaths(["--data-dir", directory]));
+        var bench = new SimulatedDesk { Speed = 10 };
+        foreach (var device in bench.Sessions)
+            await device.ConnectAsync("Simulation", default);
+        await using var services = App.CreateServices(new StudioPaths(["--data-dir", directory]), () => bench.Equipment);
         var shell = services.GetRequiredService<ShellViewModel>();
         var session = services.GetRequiredService<StudioSession>();
         var window = new MainWindow { DataContext = shell };
@@ -131,7 +135,6 @@ public class StudioUiTests
         {
             window.Show();
             await shell.InitializeAsync(false);
-            session.Simulator.Speed = 10;
             var overview = services.GetRequiredService<OverviewViewModel>();
             foreach (var row in overview.Rows) row.IsChecked = row.Id == "AI-V1";
             overview.SelectedChannel = overview.Rows.Single(row => row.Id == "AI-V1");

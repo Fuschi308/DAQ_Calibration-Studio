@@ -8,7 +8,28 @@ namespace DAQ.CalibrationStudio.Daq;
 
 public sealed record UsbDaqDiagnostics(
     string AcquisitionState, uint StartBlocks, uint Faults, bool Warning, uint CalibrationGeneration,
-    double? InputVolts, double? Analog5Volts, double? VddaVolts, double? CpuCelsius, double? BoardCelsius);
+    double? InputVolts, double? Analog5Volts, double? VddaVolts, double? CpuCelsius, double? BoardCelsius)
+{
+    public UsbDaqCalibrationStatus? Calibration { get; init; }
+}
+
+public sealed record UsbDaqCalibrationStatus(bool Active, uint ReadyChannels, uint Generation,
+    uint? EditedChannels, uint? FirstPoints, string? PointState)
+{
+    public int? Channel { get; init; }
+    public int? Point { get; init; }
+    public uint? SampleCount { get; init; }
+    public double? MeanAdcCode { get; init; }
+    public uint? AdcCodeSpan { get; init; }
+    public bool CanStore => Active && ReadyChannels == 0x3F && EditedChannels is > 0
+        && FirstPoints == 0 && PointState is "IDLE" or "MEASURED";
+}
+
+public sealed record UsbDaqConfiguration(uint Generation, bool Stored, bool Writable,
+    IReadOnlyList<int> DebounceMs, IReadOnlyList<int> RtdOhms,
+    IReadOnlyList<int> SavedDebounceMs, IReadOnlyList<int> SavedRtdOhms);
+
+public sealed record UsbDaqRtdStatus(string State, IReadOnlyList<double?> Temperatures);
 
 public sealed record UsbDaqCounters(
     bool Initialized, int Encoder, ulong Hsc4, ulong Hsc5, uint Hsc6, uint Overcapture, ulong Received, ulong Produced);
@@ -31,6 +52,7 @@ public sealed class UsbDaqDevice : IDaqAcquisitionControl
         DeviceState.Disconnected, DeviceCapability.None, "Firmware- und Hosttests · am Board offen");
 
     public UsbDaqCounters? LastCounters { get; private set; }
+    public UsbDaqRtdStatus? LastRtd { get; private set; }
 
     public Task<IReadOnlyList<string>> DiscoverAsync(CancellationToken ct)
     {
@@ -82,6 +104,8 @@ public sealed class UsbDaqDevice : IDaqAcquisitionControl
         var capabilities = DeviceCapability.Diagnostics;
         if (reply.OptionalFlag("readings")) capabilities |= DeviceCapability.Measurements;
         if (reply.OptionalFlag("control")) capabilities |= DeviceCapability.AcquisitionControl;
+        if (reply.OptionalFlag("cal")) capabilities |= DeviceCapability.FirmwareCalibration;
+        if (reply.OptionalFlag("cfg")) capabilities |= DeviceCapability.DaqConfiguration;
         Status = Status with { State = DeviceState.Connected, Identity = identity, Capabilities = capabilities, Error = null };
         return identity;
     }
@@ -105,6 +129,44 @@ public sealed class UsbDaqDevice : IDaqAcquisitionControl
                 ct.ThrowIfCancellationRequested();
         }
     }, ct);
+
+    public Task AcknowledgeFaultAsync(CancellationToken ct) => RunAsync(() =>
+    {
+        if (!Status.Has(DeviceCapability.AcquisitionControl))
+            throw new NotSupportedException("Diese Firmware bietet keine Fehlerquittierung an.");
+        Client.Query(ServiceProtocol.Acknowledge, ct);
+        uint remaining = Client.Query(ServiceProtocol.Fault, ct).HexMask("faults");
+        if (remaining != 0)
+            throw new InvalidOperationException($"Nach der Quittierung meldet die DAQ weiterhin Fehlerflags 0x{remaining:X4}.");
+        return true;
+    }, ct);
+
+    public Task<UsbDaqRtdStatus> SetRtdAsync(bool enabled, CancellationToken ct) => RunAsync(() =>
+    {
+        RequirePeripheralControl();
+        Client.Query(enabled ? ServiceProtocol.StartRtd : ServiceProtocol.StopRtd, ct);
+        var fields = Client.Query(ServiceProtocol.Rtd, ct);
+        var status = ReadRtdStatus(fields);
+        if (status.State != (enabled ? "ACTIVE" : "OFF"))
+            throw new InvalidOperationException($"RTD meldet {status.State}.");
+        return LastRtd = status;
+    }, ct);
+
+    public Task StartCountersAsync(CancellationToken ct) => RunAsync(() =>
+    {
+        RequirePeripheralControl();
+        Client.Query(ServiceProtocol.StartCounters, ct);
+        AddInputs([], Client.Query(ServiceProtocol.InputsAndCounters, ct));
+        if (LastCounters?.Initialized != true)
+            throw new InvalidOperationException("DAQ-Zähler wurden nicht als initialisiert bestätigt.");
+        return true;
+    }, ct);
+
+    private void RequirePeripheralControl()
+    {
+        if (!Status.Has(DeviceCapability.AcquisitionControl | DeviceCapability.Measurements))
+            throw new NotSupportedException("Diese Firmware bietet keine RTD- und Zählersteuerung an.");
+    }
 
     public Task<DaqFrame> ReadFrameAsync(CancellationToken ct) => RunAsync(() =>
     {
@@ -141,16 +203,28 @@ public sealed class UsbDaqDevice : IDaqAcquisitionControl
         int.TryParse(text, NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out var code)
             && code is >= -8388608 and <= 8388607 ? code : throw new InvalidDataException("Ungültiger 24-Bit-ADC-Code.");
 
-    private static void AddRtd(List<ChannelSample> samples, ProtocolFields fields)
+    private void AddRtd(List<ChannelSample> samples, ProtocolFields fields)
     {
-        var resistance = ReadList(fields, "ohm", 4, ProtocolFields.ParseMeasurement);
-        var temperatures = ReadList(fields, "temp", 4, ProtocolFields.ParseMeasurement);
-        var mask = fields.HexMask("valid");
+        var resistance = ReadList(fields, "ohm", ServiceProtocol.RtdCount, ProtocolFields.ParseMeasurement);
+        var status = ReadRtdStatus(fields);
         for (int index = 0; index < resistance.Length; index++)
         {
-            var value = (mask & (1u << index)) != 0 && temperatures[index] is not null ? resistance[index] : null;
+            var value = status.Temperatures[index] is not null ? resistance[index] : null;
             samples.Add(new ChannelSample($"RTD{index + 1}", null, null, value, null, null, null, Count: value.HasValue ? 1 : 0));
         }
+        LastRtd = status;
+    }
+
+    private static UsbDaqRtdStatus ReadRtdStatus(ProtocolFields fields)
+    {
+        var state = fields.Text("state");
+        var temperatures = ReadList(fields, "temp", ServiceProtocol.RtdCount, ProtocolFields.ParseMeasurement);
+        var mask = fields.HexMask("valid");
+        for (int index = 0; index < temperatures.Length; index++)
+        {
+            if ((mask & (1u << index)) == 0) temperatures[index] = null;
+        }
+        return new UsbDaqRtdStatus(state, Array.AsReadOnly(temperatures));
     }
 
     private void AddInputs(List<ChannelSample> samples, ProtocolFields fields)
@@ -195,8 +269,199 @@ public sealed class UsbDaqDevice : IDaqAcquisitionControl
             fault.Flag("warning"), state.UInt32("cal_gen"), powerValid ? monitor.Measurement("vin") : null,
             powerValid ? monitor.Measurement("v5a") : null, powerValid ? monitor.Measurement("vdda") : null,
             monitor.Flag("cpu_valid") ? monitor.Measurement("cpu") : null,
-            monitor.Flag("board_valid") ? monitor.Measurement("board") : null);
+            monitor.Flag("board_valid") ? monitor.Measurement("board") : null)
+        {
+            Calibration = Status.Has(DeviceCapability.FirmwareCalibration) ? ReadCalibrationCore(ct) : null
+        };
     }, ct);
+
+    public Task<UsbDaqConfiguration> ReadConfigurationAsync(CancellationToken ct) =>
+        RunAsync(() => ReadConfigurationCore(ct), ct);
+
+    public Task<UsbDaqConfiguration> ApplyConfigurationAsync(
+        IReadOnlyList<int> debounceMs, IReadOnlyList<int> rtdOhms, CancellationToken ct)
+    {
+        var debounce = debounceMs.ToArray();
+        var rtd = rtdOhms.ToArray();
+        if (debounce.Length != ServiceProtocol.DigitalInputCount || !debounce.All(ValidDebounce))
+            throw new ArgumentException("Für DI1 bis DI8 je eine Entprellzeit von 0 bis 1000 ms eingeben.", nameof(debounceMs));
+        if (rtd.Length != ServiceProtocol.RtdCount || !rtd.All(ValidRtd))
+            throw new ArgumentException("Für RTD1 bis RTD4 PT100 oder PT1000 auswählen.", nameof(rtdOhms));
+
+        return RunAsync(() =>
+        {
+            RequireWritableConfiguration(ct);
+            string diValues = string.Join(",", debounce.Select(value => value.ToString(CultureInfo.InvariantCulture)));
+            string rtdValues = string.Join(",", rtd.Select(value => value.ToString(CultureInfo.InvariantCulture)));
+            Client.Query($"{ServiceProtocol.SetConfiguration} {diValues} {rtdValues}", ct);
+            var after = ReadConfigurationCore(ct);
+            if (!after.DebounceMs.SequenceEqual(debounce) || !after.RtdOhms.SequenceEqual(rtd))
+                throw new InvalidDataException("Die DAQ hat die übernommenen Einstellungen nicht bestätigt.");
+            return after;
+        }, ct);
+    }
+
+    public Task<UsbDaqConfiguration> StoreConfigurationAsync(CancellationToken ct) => RunAsync(() =>
+    {
+        var before = RequireWritableConfiguration(ct);
+        try
+        {
+            Client.Query(ServiceProtocol.StoreConfiguration, ct);
+            var after = ReadConfigurationCore(ct);
+            if (!after.Stored || !after.SavedDebounceMs.SequenceEqual(before.DebounceMs)
+                || !after.SavedRtdOhms.SequenceEqual(before.RtdOhms))
+                throw new InvalidDataException("Die DAQ hat die gespeicherten Einstellungen nicht bestätigt.");
+            return after;
+        }
+        catch (Exception error) when (error is TimeoutException or OperationCanceledException or InvalidDataException
+            || error is IOException and not ServiceCommandException)
+        {
+            throw new IOException($"Speicherergebnis unbekannt. Nach Wiederverbindung Generation und Werte prüfen (vorher {before.Generation}).", error);
+        }
+    }, ct);
+
+    public Task<UsbDaqConfiguration> ReloadConfigurationAsync(CancellationToken ct) => RunAsync(() =>
+    {
+        RequireWritableConfiguration(ct);
+        Client.Query(ServiceProtocol.ReloadConfiguration, ct);
+        var after = ReadConfigurationCore(ct);
+        if (!after.DebounceMs.SequenceEqual(after.SavedDebounceMs) || !after.RtdOhms.SequenceEqual(after.SavedRtdOhms))
+            throw new InvalidDataException("Die DAQ hat das Neuladen der Einstellungen nicht bestätigt.");
+        return after;
+    }, ct);
+
+    private UsbDaqConfiguration RequireWritableConfiguration(CancellationToken ct)
+    {
+        var current = ReadConfigurationCore(ct);
+        if (!current.Writable)
+            throw new InvalidOperationException("DAQ-Konfiguration gesperrt. Erfassung und RTD stoppen, Kalibrierentwurf schließen und Fehler prüfen.");
+        return current;
+    }
+
+    private UsbDaqConfiguration ReadConfigurationCore(CancellationToken ct)
+    {
+        if (!Status.Has(DeviceCapability.DaqConfiguration))
+            throw new NotSupportedException("Diese Firmware bietet keine DAQ-Gerätekonfiguration an.");
+        var fields = Client.Query(ServiceProtocol.Configuration, ct);
+        return new UsbDaqConfiguration(fields.UInt32("gen"), fields.Flag("stored"), fields.Flag("writable"),
+            ReadConfigurationList(fields, "di", ServiceProtocol.DigitalInputCount, ValidDebounce),
+            ReadConfigurationList(fields, "rtd", ServiceProtocol.RtdCount, ValidRtd),
+            ReadConfigurationList(fields, "saved_di", ServiceProtocol.DigitalInputCount, ValidDebounce),
+            ReadConfigurationList(fields, "saved_rtd", ServiceProtocol.RtdCount, ValidRtd));
+    }
+
+    private static IReadOnlyList<int> ReadConfigurationList(ProtocolFields fields, string key, int count, Func<int, bool> valid) =>
+        Array.AsReadOnly(ReadList(fields, key, count, text =>
+            int.TryParse(text, NumberStyles.None, CultureInfo.InvariantCulture, out int value) && valid(value)
+                ? value : throw new InvalidDataException($"Ungültiger Konfigurationswert für {key}.")));
+
+    private static bool ValidDebounce(int value) => value is >= 0 and <= ServiceProtocol.MaxDebounceMs;
+    private static bool ValidRtd(int value) => value is 100 or 1000;
+
+    public Task<UsbDaqCalibrationStatus> BeginCalibrationAsync(CancellationToken ct) => RunAsync(() =>
+    {
+        var before = ReadCalibrationCore(ct);
+        if (before.Active) throw new InvalidOperationException("Ein Kalibrierentwurf ist bereits geöffnet.");
+        Client.Query(ServiceProtocol.BeginCalibration, ct);
+        var after = ReadCalibrationCore(ct);
+        if (!after.Active) throw new InvalidOperationException("Die DAQ meldet keinen aktiven Kalibrierentwurf.");
+        return after;
+    }, ct);
+
+    public Task<UsbDaqCalibrationStatus> CaptureCalibrationPointAsync(
+        string channelId, int point, decimal reference, CancellationToken ct) => RunAsync(() =>
+    {
+        int index = Array.IndexOf(AnalogChannels, channelId);
+        if (index < 0) throw new ArgumentException("Ein analoger DAQ-Eingang ist erforderlich.", nameof(channelId));
+        if (point is not (1 or 2)) throw new ArgumentOutOfRangeException(nameof(point));
+        var channel = ChannelCatalog.Get(channelId);
+        if (reference < (decimal)channel.Minimum || reference > (decimal)channel.Maximum)
+            throw new ArgumentOutOfRangeException(nameof(reference),
+                $"Referenzwert muss im Bereich {channel.Range} liegen.");
+        var scaled = reference * 1000m;
+        if (scaled != decimal.Truncate(scaled))
+            throw new ArgumentOutOfRangeException(nameof(reference), "Referenzwert in Schritten von 1 mV bzw. 1 µA eingeben.");
+
+        var before = ReadCalibrationCore(ct);
+        if (!before.Active || before.PointState is "PENDING")
+            throw new InvalidOperationException("Ein aktiver Entwurf ohne laufende Aufnahme ist erforderlich.");
+        if (point == 2 && ((before.FirstPoints ?? 0) & (1u << index)) == 0)
+            throw new InvalidOperationException($"Zuerst Punkt 1 für {channelId} erfassen.");
+
+        Client.Query(FormattableString.Invariant($"{ServiceProtocol.CalibrationPoint} {index + 1} {point} {(int)scaled}"), ct);
+        var started = Stopwatch.GetTimestamp();
+        while (true)
+        {
+            var status = ReadCalibrationCore(ct);
+            if (!status.Active)
+                throw new InvalidOperationException("Die DAQ hat den Kalibrierentwurf beendet.");
+            if (status.Channel != index + 1 || status.Point != point)
+                throw new InvalidDataException("Die DAQ meldet einen anderen als den angeforderten Kalibrierpunkt.");
+            if (status.PointState is "MEASURED" or "REJECTED")
+            {
+                if (status.PointState == "REJECTED")
+                    throw new InvalidOperationException($"Die DAQ hat Punkt {point} für {channelId} verworfen. Referenz und Signalstabilität prüfen.");
+                return status;
+            }
+            if (status.PointState != "PENDING")
+                throw new InvalidDataException($"Unerwarteter Kalibrierstatus {status.PointState}.");
+            if (Stopwatch.GetElapsedTime(started) >= TimeSpan.FromSeconds(2))
+                throw new TimeoutException($"Die DAQ hat Punkt {point} für {channelId} nicht rechtzeitig abgeschlossen.");
+            if (ct.WaitHandle.WaitOne(TimeSpan.FromMilliseconds(50)))
+                ct.ThrowIfCancellationRequested();
+        }
+    }, ct);
+
+    public Task<UsbDaqCalibrationStatus> AbortCalibrationAsync(CancellationToken ct) => RunAsync(() =>
+    {
+        var before = ReadCalibrationCore(ct);
+        if (!before.Active) return before;
+        Client.Query(ServiceProtocol.AbortCalibration, ct);
+        var after = ReadCalibrationCore(ct);
+        if (after.Active) throw new InvalidOperationException("Die DAQ meldet den Kalibrierentwurf weiterhin als aktiv.");
+        return after;
+    }, ct);
+
+    public Task<UsbDaqCalibrationStatus> StoreCalibrationAsync(CancellationToken ct) => RunAsync(() =>
+    {
+        var before = ReadCalibrationCore(ct);
+        if (!before.CanStore)
+            throw new InvalidOperationException("Zum Speichern müssen alle sechs Kanäle bereit und die geänderten Punkte vollständig sein.");
+        try
+        {
+            Client.Query(ServiceProtocol.StoreCalibration, ct);
+            var after = ReadCalibrationCore(ct);
+            if (after.Active || after.Generation == before.Generation || after.ReadyChannels != 0x3F)
+                throw new InvalidDataException("Die Aktivierung der gespeicherten Kalibrierung wurde nicht bestätigt.");
+            return after;
+        }
+        catch (Exception error) when (error is TimeoutException or OperationCanceledException or InvalidDataException
+            || error is IOException and not ServiceCommandException)
+        {
+            throw new IOException($"Speicherergebnis unbekannt. Nach Wiederverbindung die Kalibriergeneration prüfen (vorher {before.Generation}).", error);
+        }
+    }, ct);
+
+    private UsbDaqCalibrationStatus ReadCalibrationCore(CancellationToken ct)
+    {
+        if (!Status.Has(DeviceCapability.FirmwareCalibration))
+            throw new NotSupportedException("Diese Firmware bietet keine Zweipunktkalibrierung an.");
+        var fields = Client.Query(ServiceProtocol.Calibration, ct);
+        bool active = fields.Flag("active");
+        string? state = active ? fields.Text("state") : null;
+        var status = new UsbDaqCalibrationStatus(active, fields.HexMask("ready"), fields.UInt32("gen"),
+            active ? fields.HexMask("edited") : null, active ? fields.HexMask("first") : null, state);
+        if (state is not ("PENDING" or "MEASURED" or "REJECTED")) return status;
+        return status with
+        {
+            Channel = checked((int)fields.UInt32("ch")),
+            Point = checked((int)fields.UInt32("point")),
+            SampleCount = fields.UInt32("n"),
+            MeanAdcCode = long.TryParse(fields.Text("mean"), NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out long mean)
+                ? mean / 1000.0 : throw new InvalidDataException("Ungültiger mittlerer ADC-Code in der Kalibrierantwort."),
+            AdcCodeSpan = fields.UInt32("span")
+        };
+    }
 
     public Task SetRouteAsync(string channelId, CancellationToken ct) =>
         Task.FromException(new NotSupportedException("Die Verbindung zur Referenzquelle muss am Prüfling hergestellt werden. USB CDC bietet kein Routing."));
@@ -249,6 +514,7 @@ public sealed class UsbDaqDevice : IDaqAcquisitionControl
         var client = _client;
         _client = null;
         LastCounters = null;
+        LastRtd = null;
         client?.Dispose();
     }
 

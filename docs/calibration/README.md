@@ -16,11 +16,8 @@ Ein abgebrochener oder fehlgeschlagener Lauf bleibt mit den vorhandenen Punkten 
 - Nur Offset hält den Gain konstant. Zweipunkt verwendet die äußeren Referenzpunkte. Mehrpunkt schätzt `unkorrigiert = a × Referenz + b` mittels kleinster Quadrate. Der Korrektursatz ist `Gain = 1/a`, `Offset = −b/a`.
 - Die maximale absolute Restabweichung dokumentiert die Fit-Linearität. Eine unabhängige Referenz mit Standardunsicherheit kann mit der Standardunsicherheit des Mittelwerts kombiniert werden. Die erweiterte Unsicherheit verwendet `k = 2`, TUR bezeichnet das Verhältnis von Toleranz zu erweiterter Unsicherheit.
 
-Der Geräte-Sollwert, sein Rücklesewert und ein unabhängig gemessener Referenzwert sind getrennte Felder. Ohne unabhängig gemessene Referenz kennzeichnet Studio die Aussagekraft im Export. Die Simulation erzeugt einen kleinen modellierten Quellfehler und reproduzierbare DAQ-Abweichungen. Rückführungsangaben erfordern die Messung und passende Referenzdokumente.
+Der Geräte-Sollwert, sein Rücklesewert und ein unabhängig gemessener Referenzwert sind getrennte Felder. Ohne unabhängig gemessene Referenz kennzeichnet Studio die Aussagekraft im Export. Rückführungsangaben erfordern die Messung und passende Referenzdokumente.
 
 ## Freigabe
 
-Der As-found-Bericht wird beim Abschluss gesichert. In der Vorschau sind ursprüngliche und berechnete Koeffizienten sowie die erwartete Restabweichung sichtbar. Die Freigabe prüft Prüfer-Kennung, Modus, DAQ-Identität und unveränderte Ausgangskoeffizienten. Der Schreibvorgang wird vor dem Transfer protokolliert. Die Bestätigung folgt erst nach Vergleich der zurückgelesenen Werte. Simuliertes Flash überdauert den Neustart, RAM gilt bis zur Trennung oder zum Neustart.
-
-
-Die Rücksetzung in der Simulation erfordert eine Prüfer-Kennung und eine Bestätigung der ausgewählten Kanäle. Der Vorgang sichert die aktiven Koeffizienten, schreibt Gain 1 und Offset 0 in simuliertes Flash und verifiziert die Rücklesung. Die Historie markiert die Sicherung als Verwaltungsvorgang.
+Der As-found-Bericht wird beim Abschluss gesichert. In der Vorschau sind ursprüngliche und berechnete Koeffizienten sowie die erwartete Restabweichung sichtbar. Die Freigabe prüft Prüfer-Kennung, Modus, DAQ-Identität und unveränderte Ausgangskoeffizienten. Der Schreibvorgang wird vor dem Transfer protokolliert. Die Bestätigung folgt erst nach Vergleich der zurückgelesenen Werte. Der derzeitige DAQ-USB-Adapter unterstützt die Übertragung frei berechneter Studio-Koeffizienten noch nicht.

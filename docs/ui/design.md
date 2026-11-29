@@ -4,13 +4,13 @@ DAQ Calibration Studio übernimmt das Layout aus dem Claude-Canvas-Handoff. Die 
 
 | Bereich | Native Umsetzung |
 |---|---|
-| Rahmen | 48 px hohe Kopfzeile mit sechs Reitern, Gerätestatus, kontextabhängiger Prüfaktion, Theme und Protokoll. 28 px hohe Statusleiste mit Betriebsart, DAQ-Identität, Prüfer und Zeitraffer für die Simulation. |
+| Rahmen | 48 px hohe Kopfzeile mit sechs Reitern, Gerätestatus, kontextabhängiger Prüfaktion, Theme und Protokoll. 28 px hohe Statusleiste mit Betriebsart, DAQ-Identität, Prüfer und Uhrzeit. |
 | Übersicht | Kennzahlen, intern scrollbare Kanaltabelle, Filter nach Typ, Status und Gruppe sowie Mehrfachwahl über Checkboxen. Kalibrierparameter und Ablaufstatus bleiben in einer separat scrollbaren rechten Spalte erreichbar. Der Liveplot zeigt Soll/Ist, Abweichung oder Stabilität. |
 | Geräte | Gemeinsamer Gerätewechsel und Verbindungsfelder für DAQ, FNIRSI, OWON und PeakTech. Jede Detailansicht besitzt eigene Messwert- und Bedienfelder. Treibervorgaben und Verbindungsstatus steuern die Verfügbarkeit der Aktionen. |
 | Live-Messdaten | Schaltbare Kanalwahl, je Einheit ein Diagramm, Zeitfenster, Halten, Statistik, Rohmesswerte, Aufzeichnung und CSV-Export. Mausrad, Ziehen und Doppelklick dienen zum Zoomen, Verschieben und Zurücksetzen. |
 | Prüfabläufe | Versionierte Profile, bearbeitbare Schritte, Fortschritts- und Ergebnisansicht. |
 | Berichte | Archivierte Prüfläufe mit Filtern und Messwerttabellen. Die Vorschau verwendet eine helle Papierfläche in beiden Themes. |
-| Einstellungen | Seitliche Navigation zu Prüfer, Kalibrierung, Grenzwerten, Referenzen, Simulation, Speicherung und Architektur. Die Geräteverwaltung befindet sich im Reiter Geräte. |
+| Einstellungen | Seitliche Navigation zu Prüfer, Kalibrierung, Grenzwerten, Referenzen, Speicherung und Architektur. Die Geräteverwaltung befindet sich im Reiter Geräte. |
 | Justierung | Overlay mit Koeffizientenvergleich, Speicherziel, Pflichtfeldern für Prüfer und Freigabe, Übertragungsstatus und Abbruch. Esc ruft die Abbruchaktion auf. Während der Übertragung sind die Bedienfelder gesperrt. |
 
 ## Designressourcen
@@ -23,12 +23,12 @@ Die dynamischen Dark- und Light-Ressourcen liegen in [Tokens.axaml](../../src/DA
 
 - Die native Übersicht verwendet eine editierbare Punktliste mit Trennzeichen. Der Prototyp stellt einzelne Punkte als entfernbare Pillen dar.
 - Der Prüfprofileditor zeigt fachliche Mess-, Frequenz-, Digital- und Warteschritte. Ein Messschritt kapselt Erzeugen, Stabilisieren, Mitteln und Bewerten.
-- Die sichtbaren Hardwareeinstellungen richten sich nach der integrierten Treiberschnittstelle. Bei Geräten mit begrenztem Protokollumfang stehen einzelne Einstellungen oder Leseoperationen in der Simulation zur Verfügung.
+- Die sichtbaren Hardwareeinstellungen richten sich nach der integrierten Treiberschnittstelle.
 - Die Live-Ansicht zeigt Rohcode, skalierten und korrigierten Wert des letzten Blocks je ausgewähltem Kanal. Die auf Datenträger gespeicherten Messblöcke können als CSV ausgewertet werden.
 - Die native Vorschau zeigt die Art des gespeicherten Prüflaufs. Export und persistierte Messwerte verwenden dieselbe Prüflauf-ID.
 - Die Zoom- und Cursorfunktionen verwenden den Desktopplot. Beim Oszilloskop sind A/B-Cursor entlang der Zeitachse verschiebbar. Das Mausrad ändert den sichtbaren Ausschnitt.
 - Die Oszilloskopachsen verwenden dynamische Ticks. Die Vorlage kombiniert ein festes Raster mit zusätzlichen Trigger- und Kanalmarkern.
-- Die visuelle Referenz nutzt simulierte Vorbelegungen. In der Anwendung stammen Messwerte und Verlauf aus der aktuellen Simulation oder dem tatsächlich verbundenen Gerät und die Historie aus dem lokalen Archiv.
+- Die visuelle Referenz nutzt simulierte Vorbelegungen. In der Anwendung stammen Messwerte und Verlauf aus dem verbundenen Gerät und die Historie aus dem lokalen Archiv.
 
 ## Visueller Vergleich
 

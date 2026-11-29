@@ -38,7 +38,6 @@ public sealed partial class OverviewViewModel : ObservableObject
     [ObservableProperty] private bool canResume;
     [ObservableProperty] private bool canCancel;
     [ObservableProperty] private bool canApprove;
-    [ObservableProperty] private bool canReset;
     [ObservableProperty] private string runTitle = "Bereit";
     [ObservableProperty] private string runMessage = "Kanäle auswählen und Kalibrierung starten.";
     [ObservableProperty] private string runStateTone = "";
@@ -48,7 +47,7 @@ public sealed partial class OverviewViewModel : ObservableObject
     {
         this.session = session;
         var palette = new[] { 0, 1, 2, 3, 4, 5, 6, 7, 2, 5, 6, 1, 3, 0, 1, 2, 3, 4 };
-        channels = ChannelCatalog.All.Select((channel, index) => new ChannelRow(channel, palette[index])).ToArray();
+        channels = ChannelCatalog.All.Select((channel, index) => new ChannelRow(channel, palette[index % palette.Length])).ToArray();
         foreach (var row in channels)
         {
             row.SetCoefficient(null);
@@ -66,7 +65,6 @@ public sealed partial class OverviewViewModel : ObservableObject
         channels[2].IsChecked = true;
         session.ProfilesChanged += UpdateProfiles;
         session.RunCompleted += _ => InvalidateMeasurements();
-        session.ModeChanged += InvalidateMeasurements;
         session.SettingsChanged += InvalidateMeasurements;
         UpdateProfiles();
     }
@@ -220,27 +218,6 @@ public sealed partial class OverviewViewModel : ObservableObject
             session.OpenApproval(result);
     }
 
-    [RelayCommand(CanExecute = nameof(CanReset))]
-    private Task ResetAsync() => session.PerformAsync(async () =>
-    {
-        var affected = channels.Where(row => row.IsChecked && row.Definition.Group == ChannelGroup.Analog).Select(row => row.Id).ToArray();
-        if (affected.Length == 0 && SelectedChannel?.Definition.Group == ChannelGroup.Analog)
-            affected = [SelectedChannel.Id];
-        if (affected.Length == 0)
-            throw new InvalidOperationException("Wählen Sie einen analogen Kanal.");
-        if (string.IsNullOrWhiteSpace(session.Settings.Operator))
-            throw new InvalidOperationException("Hinterlegen Sie zuerst eine Prüfer-Kennung in Einstellungen.");
-        if (!await session.Files.ConfirmAsync("Kalibrierkoeffizienten zurücksetzen",
-            $"Simulation · {string.Join(", ", affected)} · Prüfer {session.Settings.Operator}. Die Kanäle gelten anschließend als unkalibriert. Die aktuellen Werte werden gesichert.",
-            "Zurücksetzen", "Ich gebe das Zurücksetzen auf Werkseinstellungen frei."))
-            return;
-        var result = await session.Adjustment.ResetSimulationAsync(affected, session.Settings.Operator, true, session.LifetimeToken);
-        if (!result.Verified)
-            throw new IOException(result.Error ?? "Rücksetzung konnte nicht bestätigt werden.");
-        session.Say("Simulierte Werkseinstellung geschrieben und zurückgelesen.");
-        RefreshCoefficients();
-    }, exclusive: true);
-
     [RelayCommand]
     private void OpenReport() => session.OpenReport(session.LastRun);
 
@@ -336,7 +313,6 @@ public sealed partial class OverviewViewModel : ObservableObject
         CanCancel = session.Engine.IsRunning;
         CanResume = CanCancel && session.Engine.Progress.State == EngineState.Paused;
         CanPause = CanCancel && session.Engine.Progress.State is EngineState.ConfiguringInstrument or EngineState.Settling or EngineState.Acquiring;
-        CanReset = !session.Busy && equipment.Simulated && equipment.Daq.Status.Connected;
         CanApprove = !session.Busy && !session.LastRunApproved && equipment.Daq.Status.Connected && equipment.Daq.Status.Has(DeviceCapability.Coefficients) &&
             session.LastRun is { Adjustments.Count: > 0 } result && result.Simulated == equipment.Simulated;
     }
@@ -351,7 +327,6 @@ public sealed partial class OverviewViewModel : ObservableObject
     partial void OnCanResumeChanged(bool value) => ResumeCommand.NotifyCanExecuteChanged();
     partial void OnCanPauseChanged(bool value) => PauseCommand.NotifyCanExecuteChanged();
     partial void OnCanApproveChanged(bool value) => ApproveCommand.NotifyCanExecuteChanged();
-    partial void OnCanResetChanged(bool value) => ResetCommand.NotifyCanExecuteChanged();
 
     private void UpdateProfiles() => ProfileNames = ["Benutzerdefiniert", .. session.Profiles.Select(profile => profile.Name).Distinct()];
 

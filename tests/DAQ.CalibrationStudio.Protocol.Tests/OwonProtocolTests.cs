@@ -237,6 +237,73 @@ public sealed class OwonProtocolTests
         await c.StopSweepAsync(1); await c.SetFrequencyAsync(1, 1500);
     }
 
+    [Fact]
+    public async Task Dge1060DoesNotAddressASecondChannel()
+    {
+        var transport = new OwonSimulatorTransport("DGE1060");
+        await using var client = new OwonDgeClient(transport);
+        await client.ConnectAsync();
+        var status = await client.GetStatusAsync();
+        Assert.Equal(1, client.ChannelCount);
+        Assert.Equal(OutputState.Off, status.Channel1);
+        Assert.Equal(OutputState.Unknown, status.Channel2);
+        await Assert.ThrowsAsync<ArgumentOutOfRangeException>(() => client.GetFrequencyAsync(2));
+        await client.SetFrequencyAsync(1, 60e6);
+        await Assert.ThrowsAsync<ArgumentOutOfRangeException>(() => client.SetFrequencyAsync(1, 60e6 + 1));
+        Assert.DoesNotContain(transport.Commands, command => command.Contains("2:", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task MissingModeReplyNamesTheQueryAndPreventsActivation()
+    {
+        var transport = new ExternalTransport(new OwonSimulatorTransport(),
+            new Dictionary<string, string> { ["SOURce1:MODE:STATe?"] = "", ["SOUR1:MODE:STAT?"] = "" });
+        await using var client = new OwonDgeClient(transport, allowExternalWrites: true);
+        await client.ConnectAsync();
+        var error = await Assert.ThrowsAsync<NotSupportedException>(() => client.EnableOutputAsync(1));
+        Assert.Contains("SOURce1:MODE:STATe?", error.Message);
+        Assert.DoesNotContain("OUTPut1:STATe ON", transport.Inner.Commands);
+        Assert.Equal(OutputState.Off, await client.GetOutputStateAsync(1));
+        Assert.True(client.IsConnected);
+    }
+
+    [Theory]
+    [InlineData("0", true)]
+    [InlineData("1", false)]
+    public async Task AbbreviatedModulationQueryRequiresExplicitOff(string shortReply, bool mayEnable)
+    {
+        var transport = new ExternalTransport(new OwonSimulatorTransport(),
+            new Dictionary<string, string> { ["SOURce1:MODE:STATe?"] = "", ["SOUR1:MODE:STAT?"] = shortReply });
+        await using var client = new OwonDgeClient(transport, allowExternalWrites: true);
+        await client.ConnectAsync();
+        if (mayEnable)
+            await client.EnableOutputAsync(1);
+        else
+            await Assert.ThrowsAsync<InvalidOperationException>(() => client.EnableOutputAsync(1));
+        Assert.Equal(mayEnable, transport.Inner.Commands.Contains("OUTPut1:STATe ON"));
+    }
+
+    [Theory]
+    [InlineData("0", true)]
+    [InlineData("1", false)]
+    public async Task VerifiedDge2035UsesIndividualModulationStates(string fskReply, bool mayEnable)
+    {
+        var transport = new ExternalTransport(new OwonSimulatorTransport(), new Dictionary<string, string>
+        {
+            ["*IDN?"] = "OWON,DGE2035,SYNTHETIC,SCPI:99.0 FV:V1.0.4.7.0",
+            ["SOURce1:FSK:STATe?"] = fskReply,
+            ["SOURce1:MODE:STATe?"] = "",
+            ["SOUR1:MODE:STAT?"] = ""
+        });
+        await using var client = new OwonDgeClient(transport, allowExternalWrites: true);
+        await client.ConnectAsync();
+        if (mayEnable)
+            await client.EnableOutputAsync(1);
+        else
+            await Assert.ThrowsAsync<InvalidOperationException>(() => client.EnableOutputAsync(1));
+        Assert.Equal(mayEnable, transport.Inner.Commands.Contains("OUTPut1:STATe ON"));
+    }
+
     static void True(bool condition) { if (!condition) throw new Exception("Assertion fehlgeschlagen"); }
     static void Equal<T>(T expected, T actual) { if (!EqualityComparer<T>.Default.Equals(expected, actual)) throw new Exception($"Erwartet {expected}, erhalten {actual}"); }
     static async Task ThrowsAsync<T>(Func<Task> action) where T : Exception
@@ -245,7 +312,7 @@ public sealed class OwonProtocolTests
         catch (T) { return; }
         throw new Exception($"Erwartete Ausnahme {typeof(T).Name} blieb aus");
     }
-    sealed class ExternalTransport(OwonSimulatorTransport inner) : IScpiTransport
+    sealed class ExternalTransport(OwonSimulatorTransport inner, IReadOnlyDictionary<string, string>? replies = null) : IScpiTransport
     {
         public OwonSimulatorTransport Inner { get; } = inner;
         public ConnectionKind Kind => ConnectionKind.ExternalScpi;
@@ -253,7 +320,8 @@ public sealed class OwonProtocolTests
         public Task OpenAsync(CancellationToken ct) => Inner.OpenAsync(ct);
         public Task CloseAsync(CancellationToken ct) => Inner.CloseAsync(ct);
         public Task WriteAsync(string command, CancellationToken ct) => Inner.WriteAsync(command, ct);
-        public Task<string> QueryAsync(string command, CancellationToken ct) => Inner.QueryAsync(command, ct);
+        public Task<string> QueryAsync(string command, CancellationToken ct) =>
+            replies?.TryGetValue(command, out var reply) == true ? Task.FromResult(reply) : Inner.QueryAsync(command, ct);
         public ValueTask DisposeAsync() => Inner.DisposeAsync();
     }
     sealed class CorruptNumericTransport(OwonSimulatorTransport inner) : IScpiTransport

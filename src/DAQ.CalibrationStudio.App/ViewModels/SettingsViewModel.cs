@@ -52,10 +52,6 @@ public sealed partial class SettingsViewModel : ObservableObject
     [ObservableProperty] private string @operator = "";
     [ObservableProperty] private string conditions = "";
     [ObservableProperty] private bool lightTheme;
-    [ObservableProperty] private bool isSimulated = true;
-    [ObservableProperty] private int speed = 1;
-    [ObservableProperty] private double noise = 1;
-    [ObservableProperty] private string faultDevice = "STM32H7-DAQ";
     [ObservableProperty] private IReadOnlyList<LimitSetting> limits = [];
     [ObservableProperty] private IReadOnlyList<ReferenceSetting> references = [];
 
@@ -67,30 +63,20 @@ public sealed partial class SettingsViewModel : ObservableObject
             if (!loaded) Reload();
             LightTheme = session.Settings.LightTheme;
         };
-        session.ModeChanged += Tick;
         Reload();
         loaded = false;
     }
 
     public IReadOnlyList<string> Sections { get; } =
-        ["Allgemein", "Kalibrierung", "Grenzwerte", "Referenzgeräte", "Simulation", "Datenspeicherung", "Architektur"];
-    public int[] SpeedOptions { get; } = [1, 2, 5, 10];
+        ["Allgemein", "Kalibrierung", "Grenzwerte", "Referenzgeräte", "Datenspeicherung", "Architektur"];
     public string[] DeviceNames { get; } = ["STM32H7-DAQ", "FNIRSI SG-004A", "OWON DGE2035", "PeakTech P 1400"];
     public string DataDirectory => session.Paths.Root;
     public bool ShowGeneral => Section == "Allgemein";
     public bool ShowCalibration => Section == "Kalibrierung";
     public bool ShowLimits => Section == "Grenzwerte";
     public bool ShowReferences => Section == "Referenzgeräte";
-    public bool ShowSimulation => Section == "Simulation";
     public bool ShowStorage => Section == "Datenspeicherung";
     public bool ShowArchitecture => Section == "Architektur";
-
-    public void Tick()
-    {
-        IsSimulated = session.Devices.Active.Simulated;
-        if (Speed != session.Simulator.Speed)
-            Speed = session.Simulator.Speed;
-    }
 
     [RelayCommand]
     private Task SaveAsync() => session.PerformAsync(async () =>
@@ -102,36 +88,6 @@ public sealed partial class SettingsViewModel : ObservableObject
     }, "Einstellungen gespeichert.");
 
     [RelayCommand]
-    private Task SwitchModeAsync() => session.PerformAsync(session.SwitchModeAsync);
-
-    [RelayCommand]
-    private Task ApplyNoiseAsync() => session.PerformAsync(() =>
-    {
-        if (!session.Devices.Active.Simulated)
-            throw new InvalidOperationException("Rauschfaktor ist nur in der Simulation verfügbar.");
-        session.Simulator.Daq.NoiseFactor = Noise;
-        return Task.CompletedTask;
-    }, "Rauschfaktor übernommen.");
-
-    [RelayCommand]
-    private void InjectFault()
-    {
-        if (!session.Devices.Active.Simulated)
-            return;
-        var index = Array.IndexOf(DeviceNames, FaultDevice);
-        if (index < 0) return;
-        var kind = (DeviceKind)index;
-        if (!session.Devices.Active.IsDeviceSimulated(kind))
-        {
-            session.Say("Für dieses Gerät ist der Hardwaretreiber ausgewählt.");
-            return;
-        }
-        session.Simulator.InjectFault(kind);
-        session.LogDeviceFault(FaultDevice, "Kommunikationsfehler ausgelöst (Simulation)");
-        session.Say($"{FaultDevice}: simulierter Verbindungsverlust.");
-    }
-
-    [RelayCommand]
     private Task OpenDataAsync() => session.PerformAsync(() =>
     {
         Directory.CreateDirectory(DataDirectory);
@@ -139,15 +95,10 @@ public sealed partial class SettingsViewModel : ObservableObject
         return Task.CompletedTask;
     });
 
-    partial void OnSpeedChanged(int value)
-    {
-        if (SpeedOptions.Contains(value)) session.Simulator.Speed = value;
-    }
-
     partial void OnSectionChanged(string value)
     {
         foreach (var name in new[] { nameof(ShowGeneral), nameof(ShowCalibration), nameof(ShowLimits),
-            nameof(ShowReferences), nameof(ShowSimulation), nameof(ShowStorage), nameof(ShowArchitecture) })
+            nameof(ShowReferences), nameof(ShowStorage), nameof(ShowArchitecture) })
             OnPropertyChanged(name);
     }
 

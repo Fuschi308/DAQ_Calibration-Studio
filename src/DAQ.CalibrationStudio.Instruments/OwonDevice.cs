@@ -7,13 +7,15 @@ namespace DAQ.CalibrationStudio.Instruments;
 
 public sealed class OwonDevice(Func<string, IScpiTransport> open)
     : InstrumentSession(DeviceKind.Owon, "OWON DGE", "USB-TMC / VISA",
-        "SCPI-Simulation · physischer VISA-Zugriff und Ausgänge ungeprüft"),
+        "Identifikation per SCPI"),
         IWaveformGenerator
 {
     public OwonDevice() : this(endpoint => new VisaUsbTmcTransport(endpoint, TimeSpan.FromMilliseconds(750))) { }
 
     private OwonDgeClient? _client;
     private readonly HashSet<int> _possiblyEnabled = [];
+
+    public int ChannelCount => _client?.ChannelCount ?? 2;
 
     protected override bool IsOpen => _client?.IsConnected == true;
     protected override DeviceCapability ConnectedCapabilities => DeviceCapability.Diagnostics | DeviceCapability.Waveform | DeviceCapability.Sweep;
@@ -58,11 +60,11 @@ public sealed class OwonDevice(Func<string, IScpiTransport> open)
                 settings.Phase, settings.Duty, settings.LoadOhms is null);
             await ConfirmOffAsync(channel, token);
             await Client.StopSweepAsync(channel, token);
-            if ((await Client.ReadSweepAsync(channel, token)).Active)
+            if (await Client.GetSweepActiveAsync(channel, token))
                 throw new InvalidOperationException("Sweep ist weiterhin aktiv.");
             // Reduce level before shape, load or frequency transitions. All changes happen with OFF read back.
             await Client.SetWaveformAsync(channel, shape, token);
-            await Client.SetAmplitudeAsync(channel, 0.001, token);
+            await Client.SetAmplitudeAsync(channel, Client.ConfigurationAmplitude, token);
             await Client.SetOffsetAsync(channel, 0, token);
             if (settings.LoadOhms is null)
                 await Client.SetOutputHighImpedanceAsync(channel, token);
@@ -142,7 +144,7 @@ public sealed class OwonDevice(Func<string, IScpiTransport> open)
         {
             // Send both OFF attempts before querying both states.
             Exception? failure = null;
-            foreach (var channel in new[] { 1, 2 })
+            for (int channel = 1; channel <= ChannelCount; channel++)
             {
                 try { await Client.DisableOutputAsync(channel, token); }
                 catch (Exception error) when (error is not OperationCanceledException) { failure ??= error; }
@@ -151,7 +153,8 @@ public sealed class OwonDevice(Func<string, IScpiTransport> open)
             var status = await Client.GetStatusAsync(token);
             if (status.Channel1 == OwonOutput.Off) _possiblyEnabled.Remove(1);
             if (status.Channel2 == OwonOutput.Off) _possiblyEnabled.Remove(2);
-            return status.Channel1 == OwonOutput.Off && status.Channel2 == OwonOutput.Off ? OutputState.Off : OutputState.On;
+            return status.Channel1 == OwonOutput.Off && (ChannelCount == 1 || status.Channel2 == OwonOutput.Off)
+                ? OutputState.Off : OutputState.On;
         }, ct);
     }
 
@@ -167,8 +170,7 @@ public sealed class OwonDevice(Func<string, IScpiTransport> open)
         int channel = settings.Channel;
         await ConfirmOffAsync(channel, token);
         await Client.StopSweepAsync(channel, token);
-        var initial = await Client.ReadSweepAsync(channel, token);
-        if (initial.Active) throw new InvalidOperationException($"OWON CH{channel} meldet Sweep weiterhin aktiv.");
+        if (await Client.GetSweepActiveAsync(channel, token)) throw new InvalidOperationException($"OWON CH{channel} meldet Sweep weiterhin aktiv.");
         if (!enabled) return;
 
         var spacing = settings.Logarithmic ? SweepSpacing.Logarithmic : SweepSpacing.Linear;
@@ -196,11 +198,8 @@ public sealed class OwonDevice(Func<string, IScpiTransport> open)
         }
     }, ct);
 
-    private async Task<OwonOutput> ChannelOutputAsync(int channel, CancellationToken ct)
-    {
-        var status = await Client.GetStatusAsync(ct);
-        return channel == 1 ? status.Channel1 : status.Channel2;
-    }
+    private Task<OwonOutput> ChannelOutputAsync(int channel, CancellationToken ct) =>
+        Client.GetOutputStateAsync(channel, ct);
 
     private async Task ConfirmOffAsync(int channel, CancellationToken ct)
     {

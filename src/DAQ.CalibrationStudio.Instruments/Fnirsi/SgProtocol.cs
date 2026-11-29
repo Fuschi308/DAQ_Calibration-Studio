@@ -52,6 +52,14 @@ public static class SgProtocol
         return Frame(address, function, payload);
     }
 
+    public static byte[] WriteWordRequest(byte address, ushort register, ushort value)
+    {
+        Span<byte> payload = stackalloc byte[4];
+        BinaryPrimitives.WriteUInt16BigEndian(payload, register);
+        BinaryPrimitives.WriteUInt16BigEndian(payload[2..], value);
+        return Frame(address, WriteWord, payload);
+    }
+
     public static byte[] WriteFloatRequest(byte address, ushort register, float value)
     {
         if (!float.IsFinite(value)) throw new ArgumentOutOfRangeException(nameof(value));

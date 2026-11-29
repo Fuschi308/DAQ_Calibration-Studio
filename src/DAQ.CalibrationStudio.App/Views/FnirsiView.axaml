@@ -7,16 +7,22 @@
     <StackPanel Classes="fnirsiAside" Spacing="12">
       <Border Classes="panel" Padding="18,14,18,16">
         <StackPanel Spacing="12">
-          <Grid ColumnDefinitions="*,Auto">
-            <TextBlock Classes="heading" Text="Bedienpanel" VerticalAlignment="Center" />
-            <c:StatusBadge Grid.Column="1" Tone="sim" Content="Simuliert" IsVisible="{Binding $parent[Window].DataContext.IsSimulated}" />
-          </Grid>
-          <DockPanel>
-            <Button DockPanel.Dock="Right" Classes="primary" Content="{Binding OutputText}" Command="{Binding ToggleOutputCommand}"
-                    IsEnabled="{Binding CanToggle}" />
-            <ListBox Classes="segments" ItemsSource="{Binding Modes}" SelectedItem="{Binding Mode}" HorizontalAlignment="Left"
-                     VerticalAlignment="Center" IsEnabled="{Binding CanSelectMode}" AutomationProperties.Name="FNIRSI Betriebsart" />
-          </DockPanel>
+          <TextBlock Classes="heading" Text="Bedienpanel" />
+          <TextBlock Text="{Binding OperatingMode}" AutomationProperties.Name="FNIRSI Betriebsart" TextWrapping="Wrap" />
+          <TextBlock Classes="secondary" Text="{Binding OutputRegisters}" TextWrapping="Wrap" />
+          <TextBlock Classes="secondary" Text="{Binding RawOutputText}" IsVisible="{Binding HasRawOutput}" TextWrapping="Wrap" />
+          <StackPanel Spacing="8" IsVisible="{Binding HasOutputControl}">
+            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+              <ComboBox ItemsSource="{Binding OutputModes}" SelectedItem="{Binding SelectedOutputMode}"
+                        IsEnabled="{Binding CanSelectOutputMode}" HorizontalAlignment="Stretch"
+                        AutomationProperties.Name="FNIRSI Ausgangsmodus wählen" />
+              <Button Grid.Column="1" Content="Modus setzen" Command="{Binding ChangeOutputModeCommand}" />
+            </Grid>
+            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+              <TextBlock Text="{Binding OutputText}" VerticalAlignment="Center" TextWrapping="Wrap" />
+              <Button Grid.Column="1" Content="{Binding ToggleOutputText}" Command="{Binding ToggleOutputCommand}" />
+            </Grid>
+          </StackPanel>
 
           <Border Classes="inset" Padding="18,13">
             <StackPanel Spacing="6">
@@ -57,27 +63,16 @@
         </StackPanel>
       </Border>
 
-      <Border Classes="panel" Padding="18,14,18,16" IsVisible="{Binding $parent[Window].DataContext.IsSimulated}">
-        <StackPanel Spacing="12">
-          <Grid ColumnDefinitions="*,Auto">
-            <TextBlock Classes="heading" Text="Automatikmodus" />
-            <c:StatusBadge Grid.Column="1" Tone="sim" Content="Simuliert" />
-          </Grid>
-          <TextBlock Classes="label" Text="Fährt die Schnellwahlpunkte der gewählten Betriebsart ab." TextWrapping="Wrap" />
-          <WrapPanel ItemSpacing="8" LineSpacing="5">
-            <StackPanel Spacing="4">
-              <TextBlock Classes="label" Text="Verweilzeit je Punkt (s)" />
-              <NumericUpDown Value="{Binding AutoDwell}" Minimum="0.1" Increment="0.5" FormatString="0.0" MinWidth="135"
-                             AutomationProperties.Name="Verweilzeit je FNIRSI Prüfpunkt" />
-            </StackPanel>
-            <CheckBox Content="Endlos wiederholen" IsChecked="{Binding AutoRepeat}" VerticalAlignment="Bottom" />
-            <Button Classes="primary" Content="{Binding AutoText}" Command="{Binding AutoCommand}" VerticalAlignment="Bottom" />
-          </WrapPanel>
-        </StackPanel>
-      </Border>
     </StackPanel>
 
     <StackPanel Grid.Column="1" Spacing="12">
+      <Border Classes="panel" Padding="18,14,18,16">
+        <StackPanel Spacing="6">
+          <TextBlock Classes="heading" Text="Messwert am FNIRSI-Eingang (IN)" />
+          <TextBlock Classes="display" Text="{Binding MeasuredInputText}" AutomationProperties.Name="FNIRSI Eingangsmesswert" />
+          <TextBlock Classes="secondary" Text="{Binding InputModeText}" TextWrapping="Wrap" />
+        </StackPanel>
+      </Border>
       <Grid ColumnDefinitions="*,*" ColumnSpacing="16">
         <Border Classes="panel" Padding="18,14,18,16">
           <StackPanel Spacing="12">
@@ -107,8 +102,10 @@
       </Grid>
       <Border Classes="panel" Padding="18,14,18,16">
         <StackPanel Spacing="12">
-          <TextBlock Classes="heading" Text="Ausgangssignal über Zeit" />
-          <c:StudioChart Series="{Binding Chart}" Height="244" WindowSeconds="12" ShowCursor="True" />
+          <TextBlock Classes="heading" Text="DAQ-Messwerte über Zeit" />
+          <TextBlock Classes="secondary" Text="Warte auf Messwerte des ausgewählten DAQ-Kanals."
+                     IsVisible="{Binding !HasDaqChart}" TextWrapping="Wrap" />
+          <c:StudioChart Series="{Binding Chart}" Height="244" WindowSeconds="12" ShowCursor="True" IsVisible="{Binding HasDaqChart}" />
         </StackPanel>
       </Border>
     </StackPanel>

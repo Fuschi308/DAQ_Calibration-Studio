@@ -11,8 +11,12 @@
           <v:FactList ItemsSource="{Binding DataContext.Facts, RelativeSource={RelativeSource AncestorType={x:Type v:DevicesView}}}" />
           <WrapPanel ItemSpacing="6" LineSpacing="6">
             <Button Content="{Binding AcquisitionText}" Command="{Binding AcquisitionCommand}" />
+            <Button Content="RTD starten" Command="{Binding StartRtdCommand}" />
+            <Button Content="RTD stoppen" Command="{Binding StopRtdCommand}" />
+            <Button Content="Zähler starten" Command="{Binding StartCountersCommand}" />
             <Button Content="Identifizieren" Command="{Binding DataContext.IdentifyCommand, RelativeSource={RelativeSource AncestorType={x:Type v:DevicesView}}}" />
           </WrapPanel>
+          <TextBlock Classes="label" Text="{Binding RtdState}" />
         </StackPanel>
       </Border>
       <Border Classes="panel" Padding="18,14,18,16">
@@ -23,6 +27,7 @@
             <TextBlock Classes="heading" Text="Diagnose" VerticalAlignment="Center" />
           </DockPanel>
           <v:FactList ItemsSource="{Binding DataContext.Diagnostics, RelativeSource={RelativeSource AncestorType={x:Type v:DevicesView}}}" />
+          <Button Content="Fehler quittieren" Command="{Binding AcknowledgeFaultCommand}" />
         </StackPanel>
       </Border>
       <Border Classes="panel" Padding="18,14,18,16">
@@ -73,6 +78,28 @@
         </StackPanel>
       </Border>
 
+      <Border Classes="panel" Padding="18,14,18,16" IsVisible="{Binding ShowsCalibration}">
+        <StackPanel Spacing="8">
+          <TextBlock Classes="heading" Text="Zweipunktkalibrierung der DAQ" />
+          <TextBlock Text="Erfassung und RTD stoppen, einen Analogeingang wählen und eine bekannte Referenz extern anlegen. Den Referenzwert vor jeder Aufnahme eingeben."
+                     TextWrapping="Wrap" />
+          <TextBlock Text="{Binding CalibrationSummary}" TextWrapping="Wrap" />
+          <StackPanel Spacing="4">
+            <TextBlock Classes="label" Text="{Binding CalibrationReferenceLabel}" />
+            <NumericUpDown Value="{Binding CalibrationReference}" Increment="0.001" FormatString="0.###"
+                           Minimum="0" Maximum="20" ShowButtonSpinner="False"
+                           AutomationProperties.Name="Kalibrierreferenz" HorizontalAlignment="Left" MinWidth="150" />
+          </StackPanel>
+          <WrapPanel ItemSpacing="6" LineSpacing="6">
+            <Button Content="Entwurf öffnen" Command="{Binding BeginCalibrationCommand}" />
+            <Button Content="Punkt 1 aufnehmen" Command="{Binding CapturePointOneCommand}" />
+            <Button Content="Punkt 2 aufnehmen" Command="{Binding CapturePointTwoCommand}" />
+            <Button Content="Entwurf verwerfen" Command="{Binding AbortCalibrationCommand}" />
+            <Button Content="Im EEPROM speichern" Command="{Binding StoreCalibrationCommand}" />
+          </WrapPanel>
+        </StackPanel>
+      </Border>
+
       <Border Classes="panel" Padding="18,14,18,16">
         <StackPanel Spacing="12">
           <Grid ColumnDefinitions="*,Auto">
@@ -84,13 +111,9 @@
               <StackPanel Spacing="2">
                 <TextBlock Classes="label" Text="Aktueller Messwert (korrigiert)" />
                 <TextBlock Classes="reading" Text="{Binding SelectedChannel.Measured}" />
+                <TextBlock Classes="reading" Text="{Binding RtdTemperature}" IsVisible="{Binding ShowsRtdTemperature}" />
               </StackPanel>
               <v:FactList ItemsSource="{Binding Statistics}" />
-              <StackPanel Spacing="4" IsVisible="{Binding $parent[Window].DataContext.IsSimulated}" IsEnabled="{Binding CanStimulate}">
-                <TextBlock Classes="label" Text="Simulierte Eingangsgröße" />
-                <NumericUpDown Value="{Binding Input}" FormatString="0.####" Increment="0.1" AutomationProperties.Name="Simulierte Eingangsgröße" />
-                <Button Content="Eingangsgröße anwenden" Command="{Binding ApplyInputCommand}" />
-              </StackPanel>
               <Button Content="FNIRSI diesem Kanal zuordnen" Command="{Binding AssignCommand}" IsEnabled="{Binding CanRoute}" />
             </StackPanel>
             <StackPanel Grid.Column="1" Spacing="12">
@@ -117,6 +140,50 @@
               <c:StudioChart Series="{Binding Chart}" Height="236" WindowSeconds="5" ShowCursor="True" />
             </StackPanel>
           </Grid>
+        </StackPanel>
+      </Border>
+      <Border Classes="panel" Padding="18,14,18,16" DataContext="{Binding Configuration}" IsVisible="{Binding IsVisible}">
+        <StackPanel Spacing="10">
+          <TextBlock Classes="heading" Text="DAQ-Einstellungen" />
+          <TextBlock Text="{Binding Status}" TextWrapping="Wrap" />
+          <StackPanel IsVisible="{Binding IsLoaded}" Spacing="8">
+            <TextBlock Classes="label" Text="Entprellzeit der Digitaleingänge (ms)" />
+            <ItemsControl ItemsSource="{Binding DigitalInputs}">
+              <ItemsControl.ItemsPanel>
+                <ItemsPanelTemplate><WrapPanel ItemSpacing="6" LineSpacing="6" /></ItemsPanelTemplate>
+              </ItemsControl.ItemsPanel>
+              <ItemsControl.ItemTemplate>
+                <DataTemplate>
+                  <StackPanel Spacing="3" Width="75">
+                    <TextBlock Text="{Binding Label}" />
+                    <NumericUpDown Value="{Binding Value}" Minimum="0" Maximum="1000" Increment="1" FormatString="0"
+                                   ShowButtonSpinner="False" AutomationProperties.Name="{Binding Label}" />
+                  </StackPanel>
+                </DataTemplate>
+              </ItemsControl.ItemTemplate>
+            </ItemsControl>
+            <TextBlock Classes="label" Text="RTD-Nennwiderstand (Ω, Vierleiter)" />
+            <ItemsControl ItemsSource="{Binding RtdInputs}">
+              <ItemsControl.ItemsPanel>
+                <ItemsPanelTemplate><WrapPanel ItemSpacing="6" LineSpacing="6" /></ItemsPanelTemplate>
+              </ItemsControl.ItemsPanel>
+              <ItemsControl.ItemTemplate>
+                <DataTemplate>
+                  <StackPanel Spacing="3" Width="90">
+                    <TextBlock Text="{Binding Label}" />
+                    <ComboBox SelectedItem="{Binding Value}" AutomationProperties.Name="{Binding Label}"
+                              ItemsSource="{Binding DataContext.RtdChoices, RelativeSource={RelativeSource AncestorType=ItemsControl}}" />
+                  </StackPanel>
+                </DataTemplate>
+              </ItemsControl.ItemTemplate>
+            </ItemsControl>
+          </StackPanel>
+          <WrapPanel ItemSpacing="6" LineSpacing="6">
+            <Button Content="Einstellungen lesen" Command="{Binding ReadCommand}" />
+            <Button Content="Aktiv übernehmen" Command="{Binding ApplyCommand}" />
+            <Button Content="Im EEPROM speichern" Command="{Binding StoreCommand}" />
+            <Button Content="EEPROM-Werte laden" Command="{Binding ReloadCommand}" />
+          </WrapPanel>
         </StackPanel>
       </Border>
     </StackPanel>

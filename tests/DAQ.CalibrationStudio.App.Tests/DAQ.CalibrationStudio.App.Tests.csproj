@@ -6,5 +6,8 @@
     <PackageReference Include="xunit.runner.visualstudio" Version="3.1.5" />
     <PackageReference Include="Avalonia.Headless.XUnit" Version="12.1.6" />
   </ItemGroup>
-  <ItemGroup><ProjectReference Include="..\..\src\DAQ.CalibrationStudio.App\DAQ.CalibrationStudio.App.csproj" /></ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\DAQ.CalibrationStudio.App\DAQ.CalibrationStudio.App.csproj" />
+    <ProjectReference Include="..\..\src\DAQ.CalibrationStudio.Simulation\DAQ.CalibrationStudio.Simulation.csproj" />
+  </ItemGroup>
 </Project>

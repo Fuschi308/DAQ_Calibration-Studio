@@ -21,7 +21,10 @@ public enum DeviceCapability
     Route = 256,
     DigitalOutput = 512,
     RawStreaming = 1024,
-    SetpointOnly = 2048, AcquisitionControl = 4096,
+    SetpointOnly = 2048,
+    AcquisitionControl = 4096,
+    FirmwareCalibration = 8192,
+    DaqConfiguration = 16384,
     ScopeMemory = 32768
 }
 
@@ -69,6 +72,7 @@ public sealed record SweepReading(SweepSettings? Settings, bool? Active);
 
 public interface IWaveformGenerator : IDeviceSession
 {
+    int ChannelCount => 2;
     Task<WaveformSettings> ReadWaveformAsync(int channel, CancellationToken ct);
     Task<WaveformSettings> ApplyWaveformAsync(WaveformSettings settings, CancellationToken ct);
     Task<OutputState> DisableAsync(CancellationToken ct);

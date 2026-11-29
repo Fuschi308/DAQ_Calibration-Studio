@@ -31,7 +31,6 @@
                 <WrapPanel DockPanel.Dock="Right" Orientation="Horizontal" ItemSpacing="6" HorizontalAlignment="Right">
                   <Button Classes="tool" Content="Auswahl umschalten" Command="{Binding SelectAllCommand}" />
                   <Button Classes="tool" Content="Alle Analogkanäle kalibrieren" Command="{Binding CalibrateAllCommand}" />
-                  <Button Classes="tool danger" Content="Koeffizienten zurücksetzen" Command="{Binding ResetCommand}" />
                 </WrapPanel>
                 <TextBlock Classes="heading" Text="Kalibrierübersicht · DAQ-Messkanäle" VerticalAlignment="Center"
                            TextTrimming="CharacterEllipsis" />

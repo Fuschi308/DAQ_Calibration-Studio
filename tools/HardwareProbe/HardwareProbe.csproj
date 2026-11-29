@@ -1,0 +1,9 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../../src/DAQ.CalibrationStudio.Daq/DAQ.CalibrationStudio.Daq.csproj" />
+    <ProjectReference Include="../../src/DAQ.CalibrationStudio.Instruments/DAQ.CalibrationStudio.Instruments.csproj" />
+  </ItemGroup>
+</Project>

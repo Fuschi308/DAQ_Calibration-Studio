@@ -11,13 +11,10 @@ public sealed class StudioPaths
         Root = Path.GetFullPath(index >= 0 && index + 1 < args.Length
             ? args[index + 1]
             : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "DAQ Calibration Studio"));
-        StartInHardware = args.Contains("--hardware", StringComparer.OrdinalIgnoreCase);
     }
 
     public string Root { get; }
-    public bool StartInHardware { get; }
     public string Database => Path.Combine(Root, "studio.sqlite3");
-    public string SimulationFlash => Path.Combine(Root, "simulation-flash.json");
     public string Recordings => Path.Combine(Root, "recordings");
     public string LogFolder => Path.Combine(Root, "logs");
 }

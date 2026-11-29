@@ -177,7 +177,7 @@ public sealed class CalibrationEngineSimulationTests
     }
 
     [Fact]
-    public async Task DeviceManagerBlocksModeChangesAndSkipsPollingDuringManualOperation()
+    public async Task DeviceManagerBlocksOtherOperationsAndSkipsPollingDuringManualOperation()
     {
         await using var rig = await TestRig.CreateAsync();
         var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -192,11 +192,11 @@ public sealed class CalibrationEngineSimulationTests
         var polled = false;
         await rig.Devices.TryPollAsync((_, _) => { polled = true; return Task.CompletedTask; }, default);
         Assert.False(polled);
-        await Assert.ThrowsAsync<InvalidOperationException>(() => rig.Devices.SwitchAsync(simulation: false));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => rig.Devices.UseAsync((_, _) => Task.CompletedTask));
 
         release.SetResult();
         await operation.WaitAsync(TimeSpan.FromSeconds(2));
-        await rig.Devices.SwitchAsync(simulation: true).WaitAsync(TimeSpan.FromSeconds(5));
+        await rig.Devices.UseAsync((_, _) => Task.CompletedTask).WaitAsync(TimeSpan.FromSeconds(5));
         Assert.Same(rig.Simulation.Equipment, rig.Devices.Active);
     }
 
@@ -246,10 +246,9 @@ public sealed class CalibrationEngineSimulationTests
             var root = Path.Combine(Path.GetTempPath(), "daq-calibration-tests", Guid.NewGuid().ToString("N"));
             Directory.CreateDirectory(root);
             var simulation = new SimulatedDesk(Path.Combine(root, "simulated-coefficients.json"));
-            var physicalStandIn = new SimulatedDesk();
             foreach (var session in simulation.Sessions)
                 await session.ConnectAsync("Simulation", default);
-            var devices = new DeviceManager(simulation.Equipment, physicalStandIn.Equipment, NullLogger<DeviceManager>.Instance);
+            var devices = new DeviceManager(simulation.Equipment, NullLogger<DeviceManager>.Instance);
             var store = new SqliteStudioStore(Path.Combine(root, "history.db"));
             var history = new MeasurementHistory(NullLogger<MeasurementHistory>.Instance);
             var engine = new CalibrationEngine(devices, history, store, NullLogger<CalibrationEngine>.Instance);

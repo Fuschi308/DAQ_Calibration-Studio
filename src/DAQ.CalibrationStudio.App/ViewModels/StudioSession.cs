@@ -3,12 +3,11 @@ using DAQ.CalibrationStudio.App.Services;
 using DAQ.CalibrationStudio.Application;
 using DAQ.CalibrationStudio.Domain;
 using DAQ.CalibrationStudio.Infrastructure.Reporting;
-using DAQ.CalibrationStudio.Simulation;
 using Microsoft.Extensions.Logging;
 
 namespace DAQ.CalibrationStudio.App.ViewModels;
 
-public sealed class StudioSession(DeviceManager devices, SimulatedDesk simulator, CalibrationEngine engine,
+public sealed class StudioSession(DeviceManager devices, CalibrationEngine engine,
     MeasurementHistory measurements, MeasurementMonitor monitor, IStudioStore store, AdjustmentService adjustment,
     LiveRecording recording, ReportExporter export, DesktopFiles files, StudioPaths paths, StudioLog log,
     ILogger<StudioSession> logger)
@@ -20,7 +19,6 @@ public sealed class StudioSession(DeviceManager devices, SimulatedDesk simulator
 
     internal CancellationToken LifetimeToken => lifetime.Token;
     public DeviceManager Devices { get; } = devices;
-    public SimulatedDesk Simulator { get; } = simulator;
     public CalibrationEngine Engine { get; } = engine;
     public MeasurementHistory Measurements { get; } = measurements;
     public IStudioStore Store { get; } = store;
@@ -38,7 +36,6 @@ public sealed class StudioSession(DeviceManager devices, SimulatedDesk simulator
     public bool Busy => operations > 0 || Engine.IsRunning;
     public event Action<string>? Notice;
     public event Action? SettingsChanged;
-    public event Action? ModeChanged;
     public event Action? ProfilesChanged;
     public event Action<RunResult>? RunCompleted;
     public event Action<RunResult?>? ReportRequested;
@@ -54,10 +51,6 @@ public sealed class StudioSession(DeviceManager devices, SimulatedDesk simulator
             SettingsChanged?.Invoke();
             await ReloadProfilesAsync();
         });
-        if (Paths.StartInHardware)
-            await PerformAsync(() => Devices.SwitchAsync(false, lifetime.Token));
-        else
-            await PerformAsync(ConnectSimulationAsync);
         monitoring = Task.Run(() => monitor.RunAsync(lifetime.Token));
     }
 
@@ -110,23 +103,6 @@ public sealed class StudioSession(DeviceManager devices, SimulatedDesk simulator
         }
     }
 
-    public async Task SwitchModeAsync()
-    {
-        if (Busy)
-            throw new InvalidOperationException("Beenden Sie den laufenden Vorgang vor dem Moduswechsel.");
-        var simulation = !Devices.Active.Simulated;
-        if (!simulation && !await Files.ConfirmAsync("Hardwarebetrieb", "Geräte werden anschließend einzeln verbunden. " +
-            "USB-Geräte können eine gemeinsame Masse haben. Verdrahtung und Pegel vor einer Ausgangsfreigabe prüfen.",
-            "Hardwaremodus"))
-            return;
-        await Recording.StopAsync();
-        await Devices.SwitchAsync(simulation, lifetime.Token);
-        Measurements.Clear();
-        ModeChanged?.Invoke();
-        if (simulation)
-            await ConnectSimulationAsync();
-    }
-
     public async Task ReloadProfilesAsync()
     {
         var custom = await Store.ListProfilesAsync(lifetime.Token);
@@ -155,7 +131,6 @@ public sealed class StudioSession(DeviceManager devices, SimulatedDesk simulator
 
     public void LogDevice(string device, string action) => logger.LogInformation("{Device}: {Action}", device, action);
 
-    public void LogDeviceFault(string device, string issue) => logger.LogError("{Device}: {Issue}", device, issue);
 
     public async Task PerformAsync(Func<Task> operation, string? success = null, bool exclusive = false)
     {
@@ -182,17 +157,6 @@ public sealed class StudioSession(DeviceManager devices, SimulatedDesk simulator
             if (exclusive) operations--;
         }
     }
-
-    private Task ConnectSimulationAsync() => Devices.UseAsync(async (equipment, ct) =>
-    {
-        if (!equipment.Simulated)
-            return;
-        foreach (var device in equipment.Sessions)
-        {
-            await device.ConnectAsync("Simulation", ct).ConfigureAwait(false);
-            logger.LogInformation("{Device} verbunden (Simulation)", device.Status.Name);
-        }
-    }, lifetime.Token);
 
     private static void ApplyTheme(bool light)
     {

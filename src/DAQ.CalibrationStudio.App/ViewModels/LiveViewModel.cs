@@ -40,13 +40,6 @@ public sealed partial class LiveViewModel : ObservableObject
                 if (args.PropertyName == nameof(ChannelRow.IsChecked))
                     lastSequence = -1;
             };
-        session.ModeChanged += () =>
-        {
-            clearTime = DateTimeOffset.MinValue;
-            lastSequence = -1;
-            IsHeld = false;
-            Tick();
-        };
     }
 
     public IReadOnlyList<ChannelRow> Channels { get; }

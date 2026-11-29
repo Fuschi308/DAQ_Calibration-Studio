@@ -21,7 +21,10 @@ public static class ChannelCatalog
         new ChannelDefinition("DI2", "Digitaleingang 2", Quantity.Digital, ChannelGroup.Digital, 0, 1, 0, "24 V · Loopback DO2", "Digital I/O", DigitalOutput: "DO2"),
         new ChannelDefinition("DI3", "Digitaleingang 3", Quantity.Digital, ChannelGroup.Digital, 0, 1, 0, "24 V · Loopback DO3", "Digital I/O", DigitalOutput: "DO3"),
         new ChannelDefinition("DI4", "Digitaleingang 4", Quantity.Digital, ChannelGroup.Digital, 0, 1, 0, "24 V · Loopback DO4", "Digital I/O", DigitalOutput: "DO4"),
-        new ChannelDefinition("DI5", "Digitaleingang 5", Quantity.Digital, ChannelGroup.Digital, 0, 1, 0, "24 V · offen", "Digital I/O", Unwired: true)
+        new ChannelDefinition("DI5", "Digitaleingang 5", Quantity.Digital, ChannelGroup.Digital, 0, 1, 0, "24 V · offen", "Digital I/O", Unwired: true),
+        new ChannelDefinition("DI6", "Digitaleingang 6", Quantity.Digital, ChannelGroup.Digital, 0, 1, 0, "DI6", "Digital I/O"),
+        new ChannelDefinition("DI7", "Digitaleingang 7", Quantity.Digital, ChannelGroup.Digital, 0, 1, 0, "DI7", "Digital I/O"),
+        new ChannelDefinition("DI8", "Digitaleingang 8", Quantity.Digital, ChannelGroup.Digital, 0, 1, 0, "DI8", "Digital I/O")
     });
 
     public static ChannelDefinition Get(string id) => All.FirstOrDefault(channel => channel.Id == id)

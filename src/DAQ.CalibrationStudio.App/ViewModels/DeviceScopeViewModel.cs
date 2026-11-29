@@ -17,7 +17,6 @@ public sealed partial class DeviceScopeViewModel(DevicesViewModel page, StudioSe
     private readonly Queue<LiveFrame> pendingFrames = new();
     private IScopeDevice? observed;
     private ScopeCapture? capture;
-    private bool capturedInSimulation;
     private bool? running;
     private bool polling;
     private bool settingsLoaded;
@@ -35,12 +34,10 @@ public sealed partial class DeviceScopeViewModel(DevicesViewModel page, StudioSe
     public IReadOnlyList<string> TriggerEdges { get; } = ["Steigend", "Fallend"];
     public IReadOnlyList<string> ProbeFactors { get; } = ["1X", "10X"];
     public IReadOnlyList<string> AcquisitionModes { get; } = ["Sample", "Peak", "Average"];
-    public bool IsHardwareScope => !page.ScopeSimulation;
-    public bool CanShow1 => page.ScopeSimulation && CanScope();
     public string RunText => running is true ? "Stop" : "Run";
-    public string ScopeNotice => page.ScopeSimulation ? "Simuliertes Oszilloskop · Cursorzeit in s" :
-        capture?.Kind == ScopeCaptureKind.Memory ? "Reales Oszilloskop über USB · Tiefenspeicher" :
-        "Reales Oszilloskop über USB · SCREEN-Min/Max";
+    public string ScopeNotice => capture?.Kind == ScopeCaptureKind.Memory
+        ? "USB-Aufnahme · Tiefenspeicher"
+        : "USB-Aufnahme · SCREEN-Min/Max";
 
 
     [ObservableProperty] private bool show1 = true;
@@ -73,12 +70,10 @@ public sealed partial class DeviceScopeViewModel(DevicesViewModel page, StudioSe
             waitingForSingle = false;
             pollErrorAt = null;
             stoppedCheckAt = null;
-            running = state.Connected && page.ScopeSimulation ? true : null;
+            running = null;
         }
         observed = state.Connected ? selected : null;
         OnPropertyChanged(nameof(RunText));
-        OnPropertyChanged(nameof(IsHardwareScope));
-        OnPropertyChanged(nameof(CanShow1));
         OnPropertyChanged(nameof(ScopeNotice));
         RunCommand.NotifyCanExecuteChanged();
         SingleCommand.NotifyCanExecuteChanged();
@@ -91,7 +86,6 @@ public sealed partial class DeviceScopeViewModel(DevicesViewModel page, StudioSe
 
     private bool CanScope() => page.Can(DeviceKind.PeakTech, DeviceCapability.Scope);
     private bool CanReadMemory() => page.Can(DeviceKind.PeakTech, DeviceCapability.ScopeMemory);
-    private bool CanSaveScreenshot() => IsHardwareScope && CanScope();
     private bool CanConfigure() => CanScope() && settingsLoaded;
     private bool CanExport() => capture is { Traces.Count: > 0 } && !session.Busy;
     private bool CanDisplayLive => scopeVisible && page.ShowScope && CanScope();
@@ -153,7 +147,7 @@ public sealed partial class DeviceScopeViewModel(DevicesViewModel page, StudioSe
                         catch (InvalidOperationException error) { session.LogDevice("PeakTech", error.Message); }
                     }
                 }, session.LifetimeToken).ConfigureAwait(false);
-                return measured is null ? null : MeasureCapture(measured, selected.ScopeIsSimulated);
+                return measured is null ? null : MeasureCapture(measured);
             }, session.LifetimeToken);
             if (!ReferenceEquals(selected, session.Devices.Active) || !selected.Scope.Status.Connected) return;
             pollErrorAt = null;
@@ -285,7 +279,7 @@ public sealed partial class DeviceScopeViewModel(DevicesViewModel page, StudioSe
         UpdateCapture(measured);
     }
 
-    [RelayCommand(CanExecute = nameof(CanSaveScreenshot))]
+    [RelayCommand(CanExecute = nameof(CanScope))]
     private Task SaveScreenshotAsync() => session.PerformAsync(async () =>
     {
         var file = await session.Files.SaveAsync("PeakTech-Bildschirm als BMP speichern",
@@ -306,20 +300,18 @@ public sealed partial class DeviceScopeViewModel(DevicesViewModel page, StudioSe
     {
         ScopeCapture? result = null;
         ScopeSettings? actual = null;
-        var simulated = page.ScopeSimulation;
         await page.PerformAsync(async (equipment, token) =>
         {
             equipment.Require(DeviceKind.PeakTech, DeviceCapability.Scope);
             await equipment.Scope.ControlScopeAsync(action, token);
             actual = await equipment.Scope.ReadScopeAsync(token);
-            if (action != ScopeAction.Single || actual.Running == false || simulated)
+            if (action != ScopeAction.Single || actual.Running == false)
                 result = await equipment.Scope.CaptureAsync(token);
         });
         if (actual is not null)
         {
-            waitingForSingle = !simulated && action == ScopeAction.Single && actual.Running != false;
+            waitingForSingle = action == ScopeAction.Single && actual.Running != false;
             UpdateSettings(actual);
-            if (simulated) UpdateRunning(action == ScopeAction.Run);
             if (waitingForSingle)
                 session.Say("Einzeltrigger wartet auf eine passende Flanke.");
         }
@@ -374,44 +366,35 @@ public sealed partial class DeviceScopeViewModel(DevicesViewModel page, StudioSe
 
     private void UpdateCapture(ScopeCapture measured, ScopeMetric[]? rows = null)
     {
-        var simulated = page.ScopeSimulation;
-        if (capture == measured && capturedInSimulation == simulated) return;
+        if (capture == measured) return;
         capture = measured;
-        capturedInSimulation = simulated;
         OnPropertyChanged(nameof(ScopeNotice));
         Chart = measured.Traces.Select(trace => new ChartSeries($"CH{trace.Channel}", "V", trace.Seconds, trace.Volts, trace.Channel - 1)
         {
             Minimum = trace.MinimumVolts,
             Maximum = trace.MaximumVolts
         }).ToArray();
-        rows ??= MeasureCapture(measured, simulated);
+        rows ??= MeasureCapture(measured);
         if (!rows.SequenceEqual(Metrics))
             Metrics = rows;
         ExportCommand.NotifyCanExecuteChanged();
     }
 
-    private static ScopeMetric[] MeasureCapture(ScopeCapture measured, bool simulated = false)
+    private static ScopeMetric[] MeasureCapture(ScopeCapture measured)
     {
         Stats? a = Stats.From(measured.Traces.FirstOrDefault(trace => trace.Channel == 1));
         Stats? b = Stats.From(measured.Traces.FirstOrDefault(trace => trace.Channel == 2));
-        var approximate = !simulated;
-        ScopeMetric[] rows =
+        return
         [
-            new("Frequenz", Measure(1 / a?.Period, "Hz", approximate), Measure(1 / b?.Period, "Hz", approximate)),
-            new("Periode", Measure(a?.Period * 1000, "ms", approximate), Measure(b?.Period * 1000, "ms", approximate)),
+            new("Frequenz", Measure(1 / a?.Period, "Hz", approximate: true), Measure(1 / b?.Period, "Hz", approximate: true)),
+            new("Periode", Measure(a?.Period * 1000, "ms", approximate: true), Measure(b?.Period * 1000, "ms", approximate: true)),
             new("Spitze–Spitze", Measure(a?.Range, "V"), Measure(b?.Range, "V")),
             new("Minimum", Measure(a?.Min, "V"), Measure(b?.Min, "V")),
             new("Maximum", Measure(a?.Max, "V"), Measure(b?.Max, "V")),
-            new("Mittelwert", Measure(a?.Mean, "V", approximate), Measure(b?.Mean, "V", approximate)),
-            new("RMS", Measure(a?.Rms, "V", approximate), Measure(b?.Rms, "V", approximate)),
-            new("Tastverhältnis", Measure(a?.Duty, "%", approximate), Measure(b?.Duty, "%", approximate)),
+            new("Mittelwert", Measure(a?.Mean, "V", approximate: true), Measure(b?.Mean, "V", approximate: true)),
+            new("RMS", Measure(a?.Rms, "V", approximate: true), Measure(b?.Rms, "V", approximate: true)),
+            new("Tastverhältnis", Measure(a?.Duty, "%", approximate: true), Measure(b?.Duty, "%", approximate: true)),
         ];
-        if (!simulated) return rows;
-        double? phase = null;
-        if (a is { Period: > 0, FirstRise: { } first } &&
-            b is { Period: > 0, FirstRise: { } second } && Math.Abs(a.Period.Value - b.Period.Value) <= a.Period * 0.02)
-            phase = Math.IEEERemainder((first - second) / a.Period.Value * 360, 360);
-        return [.. rows, new("Phase A → B", "—", Measure(phase, "°"))];
     }
 
     private static string Measure(double? value, string unit, bool approximate = false) => value is null ? "—" :
@@ -421,7 +404,7 @@ public sealed partial class DeviceScopeViewModel(DevicesViewModel page, StudioSe
     private Task ExportAsync()
     {
         if (capture is not { Traces.Count: > 0 } measured) return Task.CompletedTask;
-        var mode = capturedInSimulation ? "SIMULATION" : "HARDWARE";
+        const string mode = "HARDWARE";
         var captureKind = measured.Kind == ScopeCaptureKind.Memory ? "DEPMEM" : "SCREEN";
         return session.PerformAsync(async () =>
         {

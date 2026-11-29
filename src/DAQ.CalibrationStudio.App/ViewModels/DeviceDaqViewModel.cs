@@ -4,7 +4,6 @@ using DAQ.CalibrationStudio.App.Controls;
 using DAQ.CalibrationStudio.Application;
 using DAQ.CalibrationStudio.Daq;
 using DAQ.CalibrationStudio.Domain;
-using DAQ.CalibrationStudio.Simulation;
 
 namespace DAQ.CalibrationStudio.App.ViewModels;
 
@@ -23,42 +22,78 @@ public sealed partial class DeviceDaqViewModel(DevicesViewModel page, StudioSess
 {
     private MeasurementTick? last;
     private string? acquisitionState;
+    private uint faults;
     private DateTimeOffset lastDiagnostic;
     private bool pollingDiagnostics;
     private DeviceIdentity? identity;
+    private UsbDaqCalibrationStatus? calibration;
+
+    public DaqConfigurationViewModel Configuration { get; } = new(page, session);
 
     public IReadOnlyList<ChannelRow> Channels { get; } = ChannelCatalog.All
         .Select((channel, index) => new ChannelRow(channel, index)).ToArray();
     private DeviceOutputViewModel[]? outputs;
     public IReadOnlyList<DeviceOutputViewModel> Outputs => outputs ??= new[] { "DO1", "DO2", "DO3", "DO4" }.Select(id => new DeviceOutputViewModel(id, this)).ToArray();
-    public bool CanStimulate => page.Simulation && page.Can(DeviceKind.Daq, DeviceCapability.Measurements)
-        && SelectedChannel?.Definition.Group is ChannelGroup.Analog or ChannelGroup.Rtd;
     public bool CanRoute => page.Can(DeviceKind.Daq, DeviceCapability.Route) && SelectedChannel?.Definition.Group == ChannelGroup.Analog;
     internal bool CanDriveOutputs => page.Can(DeviceKind.Daq, DeviceCapability.DigitalOutput);
-    public bool CanAcquire => page.Can(DeviceKind.Daq, DeviceCapability.AcquisitionControl);
+    public bool CanAcquire => page.Can(DeviceKind.Daq, DeviceCapability.AcquisitionControl) && calibration is not { Active: true };
     private bool IsAcquiring => acquisitionState is "RUNNING" or "CLAMP_SETTLE" or "DISCARD";
     public string AcquisitionText => IsAcquiring ? "Erfassung stoppen" : "Erfassung starten";
+    public string RtdState => (session.Devices.Active.Daq as UsbDaqDevice)?.LastRtd?.State switch
+    {
+        "ACTIVE" => "RTD aktiv",
+        "OFF" => "RTD gestoppt",
+        "FAULT" => "RTD-Fehler",
+        _ => "RTD-Status unbekannt"
+    };
+    public string RtdTemperature => SelectedChannel is { Definition.Group: ChannelGroup.Rtd } channel
+        && int.TryParse(channel.Id.AsSpan(3), out int index)
+        && (session.Devices.Active.Daq as UsbDaqDevice)?.LastRtd is { } rtd
+        && rtd.Temperatures[index - 1] is { } temperature
+            ? $"{Presentation.Number(temperature, "0.000")} °C" : "";
+    public bool ShowsRtdTemperature => RtdTemperature.Length > 0;
 
     [ObservableProperty] private ChannelRow? selectedChannel;
-    [ObservableProperty] private decimal? input = 5;
     [ObservableProperty] private Fact[] statistics = [];
     [ObservableProperty] private string raw = "—";
     [ObservableProperty] private string correction = "—";
     [ObservableProperty] private string computed = "—";
     [ObservableProperty] private ChartSeries[] chart = [];
 
+    [ObservableProperty]
+    [NotifyCanExecuteChangedFor(nameof(CapturePointOneCommand))]
+    [NotifyCanExecuteChangedFor(nameof(CapturePointTwoCommand))]
+    private decimal? calibrationReference;
+
+    public bool ShowsCalibration => session.Devices.Active.Daq.Status is { Connected: true } status
+        && status.Has(DeviceCapability.FirmwareCalibration);
+    public string CalibrationReferenceLabel => SelectedChannel is { Definition.Group: ChannelGroup.Analog } channel
+        ? $"Referenz für {channel.Id} in {channel.Definition.Unit}"
+        : "Analogeingang in der Kanalübersicht wählen";
+    public string CalibrationSummary => calibration switch
+    {
+        { Active: true, PointState: "MEASURED", MeanAdcCode: { } mean } value =>
+            $"Kanal {value.Channel}, Punkt {value.Point} · {value.SampleCount} Messwerte · ADC-Mittel {mean.ToString("0.000", Presentation.German)} · Spanne {value.AdcCodeSpan}",
+        { Active: true, PointState: "REJECTED" } value =>
+            $"Kanal {value.Channel}, Punkt {value.Point} wurde verworfen.",
+        { Active: true } => "Kalibrierentwurf geöffnet",
+        { Active: false } value => $"Kein Entwurf · Kalibriergeneration {value.Generation}",
+        _ => "Kalibrierstatus wird gelesen"
+    };
+
     partial void OnSelectedChannelChanged(ChannelRow? value)
     {
+        CalibrationReference = null;
         RefreshAvailability();
         if (value is null) return;
         UpdateFocus(last?.Frame);
-        if (page.Simulation && page.Can(DeviceKind.Daq, DeviceCapability.Coefficients))
+        if (page.Can(DeviceKind.Daq, DeviceCapability.Coefficients))
             _ = ReadCoefficientAsync(value);
     }
 
     public void Tick()
     {
-        if (!page.Simulation && page.Can(DeviceKind.Daq, DeviceCapability.Diagnostics) && !pollingDiagnostics
+        if (page.Can(DeviceKind.Daq, DeviceCapability.Diagnostics) && !pollingDiagnostics
             && DateTimeOffset.UtcNow - lastDiagnostic > TimeSpan.FromSeconds(4))
         {
             lastDiagnostic = DateTimeOffset.UtcNow;
@@ -67,13 +102,14 @@ public sealed partial class DeviceDaqViewModel(DevicesViewModel page, StudioSess
         if (SelectedChannel is null)
             SelectedChannel = Channels.FirstOrDefault();
         var latest = session.Measurements.Latest;
-        if (!session.Devices.Active.Daq.Status.Connected || latest?.Simulated != page.Simulation)
+        if (!session.Devices.Active.Daq.Status.Connected || latest?.Simulated != session.Devices.Active.Simulated)
             latest = null;
         if (last == latest) return;
-        if (latest is not null && last is null && page.Simulation && SelectedChannel is { } focus
+        if (latest is not null && last is null && session.Devices.Active.Simulated && SelectedChannel is { } focus
             && page.Can(DeviceKind.Daq, DeviceCapability.Coefficients))
             _ = ReadCoefficientAsync(focus);
         last = latest;
+        RefreshRtdReadings();
         foreach (var row in Channels)
         {
             var sample = latest?.Frame.Samples.FirstOrDefault(sample => sample.ChannelId == row.Id);
@@ -81,16 +117,24 @@ public sealed partial class DeviceDaqViewModel(DevicesViewModel page, StudioSess
             if (sample?.Corrected is not null)
             {
                 row.Status = "Messwert";
-                row.StateTone = page.Simulation ? "sim" : "ok";
+                row.StateTone = session.Devices.Active.Simulated ? "sim" : "ok";
             }
         }
         foreach (var output in Outputs)
         {
             var matchingId = Channels.FirstOrDefault(row => row.Definition.DigitalOutput == output.Id)?.Id;
             var sample = latest?.Frame.Samples.FirstOrDefault(sample => sample.ChannelId == matchingId);
-            output.Active = page.Simulation && sample?.Corrected == 1;
+            output.Active = session.Devices.Active.Simulated && sample?.Corrected == 1;
         }
         UpdateFocus(latest?.Frame);
+    }
+
+    private void RefreshRtdReadings()
+    {
+        OnPropertyChanged(nameof(RtdState));
+        OnPropertyChanged(nameof(RtdTemperature));
+        OnPropertyChanged(nameof(ShowsRtdTemperature));
+        BeginCalibrationCommand.NotifyCanExecuteChanged();
     }
 
     internal void RefreshAvailability()
@@ -100,16 +144,27 @@ public sealed partial class DeviceDaqViewModel(DevicesViewModel page, StudioSess
         {
             identity = status.Identity;
             acquisitionState = null;
+            faults = 0;
+            calibration = null;
+            CalibrationReference = null;
+            Configuration.Clear();
             lastDiagnostic = default;
             foreach (var channel in Channels) channel.SetCoefficient(null);
         }
         OnPropertyChanged(nameof(AcquisitionText));
         OnPropertyChanged(nameof(CanAcquire));
-        OnPropertyChanged(nameof(CanStimulate));
         OnPropertyChanged(nameof(CanRoute));
+        OnPropertyChanged(nameof(ShowsCalibration));
+        Configuration.RefreshAvailability();
+        OnPropertyChanged(nameof(CalibrationReferenceLabel));
+        RefreshCalibrationCommands();
         AcquisitionCommand.NotifyCanExecuteChanged();
         DiagnosticsCommand.NotifyCanExecuteChanged();
-        ApplyInputCommand.NotifyCanExecuteChanged();
+        AcknowledgeFaultCommand.NotifyCanExecuteChanged();
+        StartRtdCommand.NotifyCanExecuteChanged();
+        StopRtdCommand.NotifyCanExecuteChanged();
+        StartCountersCommand.NotifyCanExecuteChanged();
+        RefreshRtdReadings();
         AssignCommand.NotifyCanExecuteChanged();
         foreach (var output in Outputs) output.ToggleCommand.NotifyCanExecuteChanged();
     }
@@ -149,7 +204,7 @@ public sealed partial class DeviceDaqViewModel(DevicesViewModel page, StudioSess
         {
             await session.Devices.TryPollAsync(async (equipment, ct) =>
             {
-                if (equipment.Simulated && equipment.Daq.Status is { Connected: true } status && status.Has(DeviceCapability.Coefficients))
+                if (equipment.Daq.Status is { Connected: true } status && status.Has(DeviceCapability.Coefficients))
                     coefficient = await equipment.Daq.ReadCoefficientAsync(row.Id, ct);
             }, session.LifetimeToken);
         }
@@ -159,7 +214,7 @@ public sealed partial class DeviceDaqViewModel(DevicesViewModel page, StudioSess
             session.LogDevice("DAQ", error.Message);
             return;
         }
-        if (coefficient is not null && page.Simulation)
+        if (coefficient is not null)
         {
             row.SetCoefficient(coefficient);
             if (SelectedChannel == row) UpdateFocus(last?.Frame);
@@ -182,6 +237,111 @@ public sealed partial class DeviceDaqViewModel(DevicesViewModel page, StudioSess
             completed = true;
         }, "Erfassungszustand bestätigt.");
         if (completed) await page.IdentifyDeviceAsync(DeviceKind.Daq);
+    }
+
+    private void RefreshCalibrationCommands()
+    {
+        OnPropertyChanged(nameof(CalibrationSummary));
+        BeginCalibrationCommand.NotifyCanExecuteChanged();
+        CapturePointOneCommand.NotifyCanExecuteChanged();
+        CapturePointTwoCommand.NotifyCanExecuteChanged();
+        AbortCalibrationCommand.NotifyCanExecuteChanged();
+        StoreCalibrationCommand.NotifyCanExecuteChanged();
+        AcquisitionCommand.NotifyCanExecuteChanged();
+        StartRtdCommand.NotifyCanExecuteChanged();
+        StartCountersCommand.NotifyCanExecuteChanged();
+    }
+
+    private bool CanAcknowledgeFault() => faults != 0 && page.Can(DeviceKind.Daq, DeviceCapability.AcquisitionControl);
+
+    [RelayCommand(CanExecute = nameof(CanAcknowledgeFault))]
+    private async Task AcknowledgeFaultAsync()
+    {
+        await page.PerformAsync((equipment, token) =>
+        {
+            equipment.Require(DeviceKind.Daq, DeviceCapability.AcquisitionControl);
+            return ((UsbDaqDevice)equipment.Daq).AcknowledgeFaultAsync(token);
+        });
+        await PollDiagnosticsAsync();
+    }
+
+    private bool CanControlPeripherals() => page.Can(DeviceKind.Daq, DeviceCapability.AcquisitionControl | DeviceCapability.Measurements);
+    private bool CanStartPeripherals() => CanControlPeripherals() && calibration is not { Active: true };
+
+    [RelayCommand(CanExecute = nameof(CanStartPeripherals))]
+    private Task StartRtdAsync() => SetRtdAsync(true);
+
+    [RelayCommand(CanExecute = nameof(CanControlPeripherals))]
+    private Task StopRtdAsync() => SetRtdAsync(false);
+
+    private Task SetRtdAsync(bool enabled) => page.PerformAsync(async (equipment, token) =>
+    {
+        equipment.Require(DeviceKind.Daq, DeviceCapability.AcquisitionControl | DeviceCapability.Measurements);
+        await ((UsbDaqDevice)equipment.Daq).SetRtdAsync(enabled, token);
+        RefreshRtdReadings();
+    });
+
+    [RelayCommand(CanExecute = nameof(CanStartPeripherals))]
+    private Task StartCountersAsync() => page.PerformAsync(async (equipment, token) =>
+    {
+        equipment.Require(DeviceKind.Daq, DeviceCapability.AcquisitionControl | DeviceCapability.Measurements);
+        await ((UsbDaqDevice)equipment.Daq).StartCountersAsync(token);
+    }, "DAQ-Zähler gestartet und bestätigt.");
+
+    private bool CanOperateCalibration() => page.Can(DeviceKind.Daq, DeviceCapability.FirmwareCalibration);
+    private bool CanBeginCalibration() => CanOperateCalibration() && !IsAcquiring
+        && (session.Devices.Active.Daq as UsbDaqDevice)?.LastRtd?.State != "ACTIVE"
+        && calibration is { Active: false };
+    private bool CanAbortCalibration() => CanOperateCalibration() && calibration is { Active: true };
+    private bool CanStoreCalibration() => CanOperateCalibration() && calibration is { CanStore: true };
+    private bool CanCapturePointOne() => CanAbortCalibration()
+        && calibration?.PointState != "PENDING"
+        && CalibrationReference.HasValue
+        && SelectedChannel?.Definition.Group == ChannelGroup.Analog;
+    private bool CanCapturePointTwo() => CanCapturePointOne()
+        && TryGetCalibrationChannelMask(out var mask) && ((calibration?.FirstPoints ?? 0) & mask) != 0;
+
+    private bool TryGetCalibrationChannelMask(out uint mask)
+    {
+        int index = Channels.TakeWhile(channel => channel != SelectedChannel).Count();
+        mask = index < 6 ? 1u << index : 0;
+        return mask != 0;
+    }
+
+    [RelayCommand(CanExecute = nameof(CanBeginCalibration))]
+    private Task BeginCalibrationAsync() => PerformCalibrationAsync((daq, token) => daq.BeginCalibrationAsync(token));
+
+    [RelayCommand(CanExecute = nameof(CanCapturePointOne))]
+    private Task CapturePointOneAsync() => CapturePointAsync(1);
+
+    [RelayCommand(CanExecute = nameof(CanCapturePointTwo))]
+    private Task CapturePointTwoAsync() => CapturePointAsync(2);
+
+    private Task CapturePointAsync(int point) => SelectedChannel is { } channel && CalibrationReference is { } reference
+        ? PerformCalibrationAsync((daq, token) => daq.CaptureCalibrationPointAsync(channel.Id, point, reference, token))
+        : Task.CompletedTask;
+
+    [RelayCommand(CanExecute = nameof(CanAbortCalibration))]
+    private Task AbortCalibrationAsync() => PerformCalibrationAsync((daq, token) => daq.AbortCalibrationAsync(token));
+
+    [RelayCommand(CanExecute = nameof(CanStoreCalibration))]
+    private async Task StoreCalibrationAsync()
+    {
+        if (!await session.Files.ConfirmAsync("DAQ-Kalibrierung speichern",
+            "Der neue Kalibriersatz wird dauerhaft im EEPROM gespeichert und für weitere Messungen verwendet.",
+            "Im EEPROM speichern")) return;
+        await PerformCalibrationAsync((daq, token) => daq.StoreCalibrationAsync(token));
+    }
+
+    private async Task PerformCalibrationAsync(Func<UsbDaqDevice, CancellationToken, Task<UsbDaqCalibrationStatus>> operation)
+    {
+        await page.PerformAsync(async (equipment, token) =>
+        {
+            equipment.Require(DeviceKind.Daq, DeviceCapability.FirmwareCalibration);
+            calibration = await operation((UsbDaqDevice)equipment.Daq, token);
+            RefreshCalibrationCommands();
+        });
+        if (CanOperateCalibration()) await PollDiagnosticsAsync();
     }
 
     private async Task PollDiagnosticsAsync()
@@ -216,19 +376,6 @@ public sealed partial class DeviceDaqViewModel(DevicesViewModel page, StudioSess
     [RelayCommand(CanExecute = nameof(CanReadDiagnostics))]
     private Task DiagnosticsAsync() => page.IdentifyDeviceAsync(DeviceKind.Daq);
 
-    [RelayCommand(CanExecute = nameof(CanStimulate))]
-    private Task ApplyInputAsync()
-    {
-        if (SelectedChannel is not { } channel || Input is not decimal input)
-            return Task.CompletedTask;
-        return page.PerformAsync((equipment, token) =>
-        {
-            if (!equipment.Simulated) throw new InvalidOperationException("Die Eingangsgröße ist eine Simulationsfunktion.");
-            ((SimulatedDaq)equipment.Daq).SetStimulus(channel.Id, (double)input, token);
-            return Task.CompletedTask;
-        }, "Simulierter Eingangswert gesetzt.");
-    }
-
     [RelayCommand(CanExecute = nameof(CanRoute))]
     private Task AssignAsync()
     {
@@ -252,7 +399,11 @@ public sealed partial class DeviceDaqViewModel(DevicesViewModel page, StudioSess
     internal Fact[] ApplyDiagnostics(UsbDaqDiagnostics diagnostics, UsbDaqCounters? counters)
     {
         acquisitionState = diagnostics.AcquisitionState;
+        faults = diagnostics.Faults;
+        calibration = diagnostics.Calibration;
+        AcknowledgeFaultCommand.NotifyCanExecuteChanged();
         OnPropertyChanged(nameof(AcquisitionText));
+        RefreshCalibrationCommands();
         var values = new List<Fact>
         {
             new("Erfassung", diagnostics.AcquisitionState, diagnostics.AcquisitionState == "RUNNING" ? "ok" : ""),
@@ -264,6 +415,13 @@ public sealed partial class DeviceDaqViewModel(DevicesViewModel page, StudioSess
             new("VDDA", Presentation.Value(diagnostics.VddaVolts, Quantity.Voltage)),
             new("CPU / Platine", $"{Presentation.Number(diagnostics.CpuCelsius, "0.0")} / {Presentation.Number(diagnostics.BoardCelsius, "0.0")} °C")
         };
+        if (diagnostics.Calibration is { } current)
+        {
+            values.Add(new("Kalibrierentwurf", current.Active ? current.PointState ?? "Aktiv" : "Keine Sitzung"));
+            values.Add(new("Kalibrierstatus V1–I3", $"Bereit: 0x{current.ReadyChannels:X2}"));
+            if (current.Active)
+                values.Add(new("Punktstatus", $"Bearbeitet: 0x{current.EditedChannels:X2} · erster Punkt: 0x{current.FirstPoints:X2}"));
+        }
         if (counters is { Initialized: true })
         {
             values.Add(new("ENC / HSC4 / HSC5 / HSC6", $"{counters.Encoder} / {counters.Hsc4} / {counters.Hsc5} / {counters.Hsc6}"));

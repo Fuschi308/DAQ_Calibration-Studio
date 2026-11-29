@@ -10,13 +10,11 @@ public sealed class Equipment
     public Equipment(bool simulated, IEnumerable<IDeviceSession> sessions, Func<int>? simulationSpeed = null)
     {
         Simulated = simulated;
-        ScopeIsSimulated = simulated;
         devices = sessions.ToDictionary(device => device.Status.Kind);
         speed = simulationSpeed ?? (() => 1);
     }
 
     public bool Simulated { get; }
-    public bool ScopeIsSimulated { get; private init; }
     public int Speed => Simulated ? speed() : 1;
     public IReadOnlyList<IDeviceSession> Sessions => devices.Values.ToArray();
     public IDaqDevice Daq => (IDaqDevice)devices[DeviceKind.Daq];
@@ -25,11 +23,6 @@ public sealed class Equipment
     public IScopeDevice Scope => (IScopeDevice)devices[DeviceKind.PeakTech];
     public IDeviceSession this[DeviceKind kind] => devices[kind];
 
-    public bool IsDeviceSimulated(DeviceKind kind) => kind == DeviceKind.PeakTech ? ScopeIsSimulated : Simulated;
-
-    internal Equipment WithHardwareScope(IScopeDevice scope) => new(
-        Simulated, devices.Where(pair => pair.Key != DeviceKind.PeakTech).Select(pair => pair.Value).Append(scope), speed)
-        { ScopeIsSimulated = false };
 
     public Task DelayAsync(double seconds, CancellationToken ct) =>
         Task.Delay(TimeSpan.FromSeconds(seconds / Speed), ct);
@@ -44,14 +37,11 @@ public sealed class Equipment
     }
 }
 
-public sealed class DeviceManager(Equipment simulated, Equipment physical, ILogger<DeviceManager> log) : IAsyncDisposable
+public sealed class DeviceManager(Equipment equipment, ILogger<DeviceManager> log) : IAsyncDisposable
 {
     private readonly SemaphoreSlim gate = new(1, 1);
     private readonly SemaphoreSlim exclusive = new(1, 1);
-    private readonly Equipment simulationEquipment = simulated;
-    private volatile Equipment? selected;
-
-    public Equipment Active => selected ?? simulationEquipment;
+    public Equipment Active { get; } = equipment;
 
     public async Task UseAsync(Func<Equipment, CancellationToken, Task> operation, CancellationToken ct = default)
     {
@@ -90,34 +80,6 @@ public sealed class DeviceManager(Equipment simulated, Equipment physical, ILogg
         }
     }
 
-    public Task SwitchAsync(bool simulation, CancellationToken ct = default) => UseAsync(async (current, token) =>
-    {
-        if (current.Simulated == simulation)
-            return;
-        var next = simulation ? simulationEquipment : physical;
-        await DisconnectAllAsync(current, token).ConfigureAwait(false);
-        selected = next;
-        log.LogInformation("Betriebsmodus gewechselt. Simulation {Simulation}", simulation);
-    }, ct);
-
-    public Task SetSimulationScopeAsync(bool useHardware, CancellationToken ct = default) => UseAsync(async (current, token) =>
-    {
-        if (!current.Simulated)
-            throw new InvalidOperationException("Die Oszilloskop-Auswahl steht im Simulationsbetrieb zur Verfügung.");
-        if (useHardware == !current.ScopeIsSimulated)
-            return;
-
-        if (current.Scope.Status.State != DeviceState.Disconnected)
-            await current.Scope.DisconnectAsync(token).ConfigureAwait(false);
-
-        var next = useHardware ? simulationEquipment.WithHardwareScope(physical.Scope) : simulationEquipment;
-        if (next.ScopeIsSimulated)
-            await next.Scope.ConnectAsync("Simulation", token).ConfigureAwait(false);
-
-        selected = next;
-        log.LogInformation("Oszilloskop im Simulationsbetrieb gewechselt. Hardware {HardwareScope}", useHardware);
-    }, ct);
-
     public async ValueTask DisposeAsync()
     {
         await gate.WaitAsync().ConfigureAwait(false);
@@ -132,7 +94,7 @@ public sealed class DeviceManager(Equipment simulated, Equipment physical, ILogg
             {
                 log.LogError(ex, "Beim Schließen ist ein oder sind mehrere Geräteausgänge unbekannt. Manuell kontrollieren.");
             }
-            foreach (var session in simulationEquipment.Sessions.Concat(physical.Sessions))
+            foreach (var session in Active.Sessions)
             {
                 try
                 {

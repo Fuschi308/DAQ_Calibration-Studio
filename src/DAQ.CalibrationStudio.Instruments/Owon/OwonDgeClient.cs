@@ -18,8 +18,15 @@ public sealed record SweepConfiguration(int Channel, double StartHz, double Stop
 public sealed record ModelProfile(string Model, double MaxSineHz, double MaxSquareHz, double MaxPulseHz,
     double MaxRampHz, double MaxArbitraryHz, bool SupportsExternalSweepTrigger)
 {
-    public static ModelProfile Dge2035 { get; } = new("DGE2035", 35e6, 15e6, 15e6, 1e6, 10e6, false);
-    public static ModelProfile Dge2070 { get; } = new("DGE2070", 70e6, 20e6, 20e6, 2e6, 10e6, false);
+    public int Channels { get; init; } = 2;
+    public double MinimumHighZAmplitude { get; init; } = 0.001;
+
+    public static ModelProfile Dge1060 { get; } = new("DGE1060", 60e6, 20e6, 20e6, 2e6, 10e6, false)
+        { Channels = 1, MinimumHighZAmplitude = 0.002 };
+    public static ModelProfile Dge2035 { get; } = new("DGE2035", 35e6, 15e6, 15e6, 1e6, 10e6, false)
+        { MinimumHighZAmplitude = 0.002 };
+    public static ModelProfile Dge2070 { get; } = new("DGE2070", 70e6, 20e6, 20e6, 2e6, 10e6, false)
+        { MinimumHighZAmplitude = 0.002 };
     public static ModelProfile Dge3062 { get; } = new("DGE3062", 60e6, 20e6, 20e6, 2e6, 10e6, true);
     public double MaximumFor(WaveformType waveform) => waveform switch
     {
@@ -71,6 +78,8 @@ public sealed class OwonDgeClient : IAsyncDisposable
 
     public bool IsConnected => info is not null && transport.IsOpen;
     public ConnectionKind ConnectionKind => transport.Kind;
+    public int ChannelCount => profile.Channels;
+    internal double ConfigurationAmplitude => profile.MinimumHighZAmplitude;
 
     public async Task ConnectAsync(CancellationToken cancellationToken = default)
     {
@@ -81,9 +90,10 @@ public sealed class OwonDgeClient : IAsyncDisposable
             await transport.OpenAsync(ct);
             try
             {
-                var parsed = ParseIdentification(await transport.QueryAsync("*IDN?", ct), transport.Kind);
+                var parsed = ParseIdentification(await QuerySettingAsync("*IDN?", ct), transport.Kind);
                 profile = configuredProfile ?? (parsed.Model.ToUpperInvariant() switch
                 {
+                    "DGE1060" => ModelProfile.Dge1060,
                     "DGE2035" => ModelProfile.Dge2035,
                     "DGE2070" => ModelProfile.Dge2070,
                     "DGE3062" => ModelProfile.Dge3062,
@@ -116,7 +126,7 @@ public sealed class OwonDgeClient : IAsyncDisposable
     public Task<DeviceInfo> GetDeviceInfoAsync(CancellationToken ct = default) => RunAsync(async token =>
     {
         RequireConnected();
-        var fresh = ParseIdentification(await transport.QueryAsync("*IDN?", token), transport.Kind);
+        var fresh = ParseIdentification(await QuerySettingAsync("*IDN?", token), transport.Kind);
         if (!string.Equals(fresh.Model, profile.Model, StringComparison.OrdinalIgnoreCase))
         {
             info = null;
@@ -132,9 +142,23 @@ public sealed class OwonDgeClient : IAsyncDisposable
     public Task<DeviceStatus> GetStatusAsync(CancellationToken ct = default) => RunAsync(async token =>
     {
         RequireConnected();
-        output1 = ParseOutput(await transport.QueryAsync("OUTPut1:STATe?", token));
-        output2 = ParseOutput(await transport.QueryAsync("OUTPut2:STATe?", token));
+        output1 = await QueryStateCoreAsync("OUTPut1:STATe?", token);
+        output2 = ChannelCount > 1 ? await QueryStateCoreAsync("OUTPut2:STATe?", token) : OutputState.Unknown;
         return new DeviceStatus(output1, output2, true);
+    }, ct);
+
+    public Task<OutputState> GetOutputStateAsync(int channel, CancellationToken ct = default) => RunAsync(token =>
+    {
+        ValidateChannel(channel);
+        RequireConnected();
+        return QueryStateCoreAsync($"OUTPut{channel}:STATe?", token);
+    }, ct);
+
+    public Task<bool> GetSweepActiveAsync(int channel, CancellationToken ct = default) => RunAsync(async token =>
+    {
+        ValidateChannel(channel);
+        RequireConnected();
+        return await QueryStateCoreAsync($"SOURce{channel}:SWEep:STATe?", token) == OutputState.On;
     }, ct);
 
     public Task<string> GetNextErrorAsync(CancellationToken ct = default) => RunAsync(async token =>
@@ -149,19 +173,19 @@ public sealed class OwonDgeClient : IAsyncDisposable
     public Task<double> GetPhaseDegreesAsync(int channel, CancellationToken ct = default) => RunAsync(async token =>
     {
         ValidateChannel(channel); RequireConnected();
-        var radians = ParseNumber(await transport.QueryAsync($"SOURce{channel}:PHASe:ADJust?", token));
+        var radians = ParseNumber(await QuerySettingAsync($"SOURce{channel}:PHASe:ADJust?", token));
         return radians * 180.0 / Math.PI;
     }, ct);
     public Task<double> GetPulseDutyCycleAsync(int channel, CancellationToken ct = default) => QueryNumberAsync(channel, "PULSe:DCYCle", ct);
     public Task<double> GetOutputLoadOhmsAsync(int channel, CancellationToken ct = default) => RunAsync(async token =>
     {
         ValidateChannel(channel); RequireConnected();
-        return ParseNumber(await transport.QueryAsync($"OUTPut{channel}:IMPedance?", token));
+        return await QueryImpedanceAsync(channel, token);
     }, ct);
     public Task<OutputLoadSetting> GetOutputLoadSettingAsync(int channel, CancellationToken ct = default) => RunAsync(async token =>
     {
         ValidateChannel(channel); RequireConnected();
-        var reported = ParseNumber(await transport.QueryAsync($"OUTPut{channel}:IMPedance?", token));
+        var reported = await QueryImpedanceAsync(channel, token);
         return reported >= 1e30 ? new OutputLoadSetting(true, null) : new OutputLoadSetting(false, reported);
     }, ct);
 
@@ -186,7 +210,7 @@ public sealed class OwonDgeClient : IAsyncDisposable
         await EnsureOutputOffForConfigurationAsync(channel, token);
         if (await QueryWaveformCoreAsync(channel, token) != WaveformType.Pulse)
             throw new InvalidOperationException("Tastverhältnis ist nur für PULSe dokumentiert.");
-        var frequency = ParseNumber(await transport.QueryAsync($"SOURce{channel}:FREQuency:FIXed?", token));
+        var frequency = ParseNumber(await QuerySettingAsync($"SOURce{channel}:FREQuency:FIXed?", token));
         var minimum = 100 * 24e-9 * frequency;
         var maximum = 100 * (1 - 2 * 24e-9 * frequency);
         ValidateRange(percent, minimum, maximum, nameof(percent));
@@ -200,8 +224,8 @@ public sealed class OwonDgeClient : IAsyncDisposable
         var shape = await QueryWaveformCoreAsync(channel, token);
         if (shape == WaveformType.Noise) throw new NotSupportedException("Rauschsignal hat keine dokumentierte feste Frequenz.");
         ValidateRange(frequencyHz, 1e-6, profile.MaximumFor(shape), nameof(frequencyHz));
-        var amplitude = ParseNumber(await transport.QueryAsync($"SOURce{channel}:VOLTage:LEVel:IMMediate:AMPLitude?", token));
-        var offset = ParseNumber(await transport.QueryAsync($"SOURce{channel}:VOLTage:LEVel:IMMediate:OFFSet?", token));
+        var amplitude = ParseNumber(await QuerySettingAsync($"SOURce{channel}:VOLTage:LEVel:IMMediate:AMPLitude?", token));
+        var offset = ParseNumber(await QuerySettingAsync($"SOURce{channel}:VOLTage:LEVel:IMMediate:OFFSet?", token));
         var highZ = await QuerySupportedLoadModeAsync(channel, token);
         ValidateVoltageEnvelope(amplitude, offset, frequencyHz, highZ);
         await WriteCoreAsync($"SOURce{channel}:FREQuency:FIXed {Number(frequencyHz)}Hz", token);
@@ -211,11 +235,11 @@ public sealed class OwonDgeClient : IAsyncDisposable
     {
         ValidateChannel(channel); EnsureWriteAllowed();
         await EnsureFixedCarrierOrOutputOffAsync(channel, token);
-        var frequency = ParseNumber(await transport.QueryAsync($"SOURce{channel}:FREQuency:FIXed?", token));
+        var frequency = ParseNumber(await QuerySettingAsync($"SOURce{channel}:FREQuency:FIXed?", token));
         var shape = await QueryWaveformCoreAsync(channel, token);
         if (shape == WaveformType.Noise) throw new NotSupportedException("Sichere Rauschpegelsteuerung ist nicht implementiert.");
         ValidateRange(frequency, 1e-6, profile.MaximumFor(shape), nameof(frequency));
-        var offset = ParseNumber(await transport.QueryAsync($"SOURce{channel}:VOLTage:LEVel:IMMediate:OFFSet?", token));
+        var offset = ParseNumber(await QuerySettingAsync($"SOURce{channel}:VOLTage:LEVel:IMMediate:OFFSet?", token));
         var highZ = await QuerySupportedLoadModeAsync(channel, token);
         ValidateVoltageEnvelope(amplitudeVpp, offset, frequency, highZ);
         await WriteCoreAsync($"SOURce{channel}:VOLTage:LEVel:IMMediate:AMPLitude {Number(amplitudeVpp)}Vpp", token);
@@ -225,11 +249,11 @@ public sealed class OwonDgeClient : IAsyncDisposable
     {
         ValidateChannel(channel); EnsureWriteAllowed();
         await EnsureFixedCarrierOrOutputOffAsync(channel, token);
-        var frequency = ParseNumber(await transport.QueryAsync($"SOURce{channel}:FREQuency:FIXed?", token));
+        var frequency = ParseNumber(await QuerySettingAsync($"SOURce{channel}:FREQuency:FIXed?", token));
         var shape = await QueryWaveformCoreAsync(channel, token);
         if (shape == WaveformType.Noise) throw new NotSupportedException("Sichere Rauschpegelsteuerung ist nicht implementiert.");
         ValidateRange(frequency, 1e-6, profile.MaximumFor(shape), nameof(frequency));
-        var amplitude = ParseNumber(await transport.QueryAsync($"SOURce{channel}:VOLTage:LEVel:IMMediate:AMPLitude?", token));
+        var amplitude = ParseNumber(await QuerySettingAsync($"SOURce{channel}:VOLTage:LEVel:IMMediate:AMPLitude?", token));
         var highZ = await QuerySupportedLoadModeAsync(channel, token);
         ValidateVoltageEnvelope(amplitude, offsetV, frequency, highZ);
         await WriteCoreAsync($"SOURce{channel}:VOLTage:LEVel:IMMediate:OFFSet {Number(offsetV)}V", token);
@@ -301,16 +325,16 @@ public sealed class OwonDgeClient : IAsyncDisposable
     {
         ValidateChannel(channel); RequireConnected();
         var prefix = $"SOURce{channel}";
-        var start = ParseNumber(await transport.QueryAsync($"{prefix}:FREQuency:STARt?", token));
-        var stop = ParseNumber(await transport.QueryAsync($"{prefix}:FREQuency:STOP?", token));
-        var seconds = ParseNumber(await transport.QueryAsync($"{prefix}:SWEep:TIME?", token));
-        var law = (await transport.QueryAsync($"{prefix}:SWEep:SPACing?", token)).Trim().ToUpperInvariant() switch
+        var start = ParseNumber(await QuerySettingAsync($"{prefix}:FREQuency:STARt?", token));
+        var stop = ParseNumber(await QuerySettingAsync($"{prefix}:FREQuency:STOP?", token));
+        var seconds = ParseNumber(await QuerySettingAsync($"{prefix}:SWEep:TIME?", token));
+        var law = (await QuerySettingAsync($"{prefix}:SWEep:SPACing?", token)).Trim().ToUpperInvariant() switch
         {
             "LIN" or "LINEAR" => SweepSpacing.Linear,
             "LOG" or "LOGARITHMIC" => SweepSpacing.Logarithmic,
             _ => throw new FormatException("Unbekannter Sweep-Modus.")
         };
-        bool active = ParseOutput(await transport.QueryAsync($"{prefix}:SWEep:STATe?", token)) == OutputState.On;
+        bool active = await QueryStateCoreAsync($"{prefix}:SWEep:STATe?", token) == OutputState.On;
         return new SweepStatus(start, stop, seconds, law, active);
     }, ct);
 
@@ -322,14 +346,14 @@ public sealed class OwonDgeClient : IAsyncDisposable
         if (on)
         {
             await VerifyCurrentOutputConfigurationAsync(channel, token);
-            var start = ParseNumber(await transport.QueryAsync($"SOURce{channel}:FREQuency:STARt?", token));
-            var stop = ParseNumber(await transport.QueryAsync($"SOURce{channel}:FREQuency:STOP?", token));
+            var start = ParseNumber(await QuerySettingAsync($"SOURce{channel}:FREQuency:STARt?", token));
+            var stop = ParseNumber(await QuerySettingAsync($"SOURce{channel}:FREQuency:STOP?", token));
             var shape = await QueryWaveformCoreAsync(channel, token);
             if (shape is WaveformType.Noise or WaveformType.Pulse) throw new NotSupportedException("Sweep-Signalform ist nicht belegt.");
             ValidateRange(start, 1e-6, profile.MaximumFor(shape), nameof(start));
             ValidateRange(stop, 1e-6, profile.MaximumFor(shape), nameof(stop));
-            var amp = ParseNumber(await transport.QueryAsync($"SOURce{channel}:VOLTage:LEVel:IMMediate:AMPLitude?", token));
-            var offset = ParseNumber(await transport.QueryAsync($"SOURce{channel}:VOLTage:LEVel:IMMediate:OFFSet?", token));
+            var amp = ParseNumber(await QuerySettingAsync($"SOURce{channel}:VOLTage:LEVel:IMMediate:AMPLitude?", token));
+            var offset = ParseNumber(await QuerySettingAsync($"SOURce{channel}:VOLTage:LEVel:IMMediate:OFFSet?", token));
             var highZ = await QuerySupportedLoadModeAsync(channel, token);
             ValidateVoltageEnvelope(amp, offset, Math.Max(start, stop), highZ);
         }
@@ -343,16 +367,16 @@ public sealed class OwonDgeClient : IAsyncDisposable
         var shape = await QueryWaveformCoreAsync(channel, token);
         if (shape == WaveformType.Noise)
             throw new NotSupportedException("Sichere Aktivierung von Rauschen ist nicht implementiert.");
-        var frequency = ParseNumber(await transport.QueryAsync($"SOURce{channel}:FREQuency:FIXed?", token));
+        var frequency = ParseNumber(await QuerySettingAsync($"SOURce{channel}:FREQuency:FIXed?", token));
         ValidateRange(frequency, 1e-6, profile.MaximumFor(shape), nameof(frequency));
-        var amplitude = ParseNumber(await transport.QueryAsync($"SOURce{channel}:VOLTage:LEVel:IMMediate:AMPLitude?", token));
-        var offset = ParseNumber(await transport.QueryAsync($"SOURce{channel}:VOLTage:LEVel:IMMediate:OFFSet?", token));
+        var amplitude = ParseNumber(await QuerySettingAsync($"SOURce{channel}:VOLTage:LEVel:IMMediate:AMPLitude?", token));
+        var offset = ParseNumber(await QuerySettingAsync($"SOURce{channel}:VOLTage:LEVel:IMMediate:OFFSet?", token));
         ValidateVoltageEnvelope(amplitude, offset, frequency, highZ);
     }
 
     private async Task<bool> QuerySupportedLoadModeAsync(int channel, CancellationToken token)
     {
-        var impedance = ParseNumber(await transport.QueryAsync($"OUTPut{channel}:IMPedance?", token));
+        var impedance = await QueryImpedanceAsync(channel, token);
         if (impedance >= 1e30) return true;
         if (Math.Abs(impedance - 50) <= 0.1) return false;
         throw new InvalidOperationException("Nur 50-Ohm- und High-Z-Lastanzeige haben im Client geprüfte Pegelhüllkurven.");
@@ -360,37 +384,61 @@ public sealed class OwonDgeClient : IAsyncDisposable
 
     private async Task EnsureOutputOffForConfigurationAsync(int channel, CancellationToken token)
     {
-        if (ParseOutput(await transport.QueryAsync($"OUTPut{channel}:STATe?", token)) != OutputState.Off)
+        if (await QueryStateCoreAsync($"OUTPut{channel}:STATe?", token) != OutputState.Off)
             throw new InvalidOperationException("Konfiguration nur bei rückgelesenem ausgeschaltetem Ausgang ändern.");
     }
     private async Task EnsureFixedCarrierOrOutputOffAsync(int channel, CancellationToken token)
     {
-        var state = ParseOutput(await transport.QueryAsync($"OUTPut{channel}:STATe?", token));
+        var state = await QueryStateCoreAsync($"OUTPut{channel}:STATe?", token);
         if (state == OutputState.Off) return;
         await EnsureNoActiveModesAsync(channel, token);
     }
     private async Task EnsureNoActiveModesAsync(int channel, CancellationToken token)
     {
-        foreach (var mode in new[] { "SWEep", "AM", "FM", "PM", "BURSt", "MODE" })
+        foreach (var mode in new[] { "SWEep", "AM", "FM", "PM", "BURSt" })
         {
-            var response = await transport.QueryAsync($"SOURce{channel}:{mode}:STATe?", token);
-            if (ParseOutput(response) != OutputState.Off)
-                throw new InvalidOperationException("Aktive Sweep- oder Modulationsfunktion verhindert eine sichere Direktänderung.");
+            var query = $"SOURce{channel}:{mode}:STATe?";
+            if (await QueryStateCoreAsync(query, token) != OutputState.Off)
+                throw new InvalidOperationException($"OWON meldet {mode} auf CH{channel} als aktiv.");
         }
+
+        // This firmware answers the six individual state queries. Both spellings
+        // of the aggregate query return an empty response on the DGE2035.
+        if (info is { Model: "DGE2035", Firmware: "SCPI:99.0 FV:V1.0.4.7.0" })
+        {
+            if (await QueryStateCoreAsync($"SOURce{channel}:FSK:STATe?", token) != OutputState.Off)
+                throw new InvalidOperationException($"OWON meldet FSK auf CH{channel} als aktiv.");
+            return;
+        }
+
+        var queryLong = $"SOURce{channel}:MODE:STATe?";
+        var reply = (await transport.QueryAsync(queryLong, token)).Trim();
+        var answeredQuery = queryLong;
+        if (reply.Length == 0)
+        {
+            answeredQuery = $"SOUR{channel}:MODE:STAT?";
+            reply = (await transport.QueryAsync(answeredQuery, token)).Trim();
+            if (reply.Length == 0)
+                throw new NotSupportedException(
+                    $"OWON antwortet leer auf {queryLong} und {answeredQuery}. Der Modulationsstatus ist unbekannt.");
+        }
+
+        if (ParseStateReply(answeredQuery, reply) != OutputState.Off)
+            throw new InvalidOperationException($"OWON meldet Modulation auf CH{channel} als aktiv.");
     }
 
     private Task<double> QueryNumberAsync(int channel, string suffix, CancellationToken ct) => RunAsync(async token =>
     {
         ValidateChannel(channel); RequireConnected();
-        return ParseNumber(await transport.QueryAsync($"SOURce{channel}:{suffix}?", token));
+        return ParseNumber(await QuerySettingAsync($"SOURce{channel}:{suffix}?", token));
     }, ct);
     private async Task<WaveformType> QueryWaveformCoreAsync(int channel, CancellationToken ct)
     {
-        var response = (await transport.QueryAsync($"SOURce{channel}:FUNCtion:SHAPe?", ct)).Trim().ToUpperInvariant();
+        var response = (await QuerySettingAsync($"SOURce{channel}:FUNCtion:SHAPe?", ct)).Trim().ToUpperInvariant();
         return response switch
         {
             "SIN" or "SINUSOID" => WaveformType.Sine, "SQU" or "SQUARE" => WaveformType.Square,
-            "PUL" or "PULSE" => WaveformType.Pulse, "RAMP" => WaveformType.Ramp,
+            "PUL" or "PULS" or "PULSE" => WaveformType.Pulse, "RAMP" => WaveformType.Ramp,
             "PRN" or "PRNOISE" => WaveformType.Noise, _ => throw new FormatException($"Unbekannte Signalform-Antwort {response}.")
         };
     }
@@ -420,41 +468,72 @@ public sealed class OwonDgeClient : IAsyncDisposable
             ValidateRange(duty, 100 * 24e-9 * frequency, 100 * (1 - 2 * 24e-9 * frequency), nameof(duty));
     }
 
-    private static void ValidateChannel(int channel)
+    private void ValidateChannel(int channel)
     {
-        if (channel is not (1 or 2)) throw new ArgumentOutOfRangeException(nameof(channel));
+        if (channel < 1 || channel > ChannelCount)
+            throw new ArgumentOutOfRangeException(nameof(channel), $"{profile.Model} hat {ChannelCount} Ausgangskanal/Kanäle.");
     }
     private static void ValidateRange(double value, double minimum, double maximum, string name)
     {
         if (!double.IsFinite(value) || value < minimum || value > maximum)
             throw new ArgumentOutOfRangeException(name, $"Erlaubt ist {minimum} bis {maximum}.");
     }
-    private static void ValidateVoltageEnvelope(double amplitudeVpp, double offsetV, double frequencyHz, bool highZ)
+    private void ValidateVoltageEnvelope(double amplitudeVpp, double offsetV, double frequencyHz, bool highZ)
     {
         ValidateRange(frequencyHz, 1e-6, 70e6, nameof(frequencyHz));
         // DGE2000-Grenzen sind auch für DGE3062 eine konservative Untermenge.
         var maxAmplitude = frequencyHz <= 10e6 ? (highZ ? 20.0 : 10.0) : (highZ ? 8.0 : 4.0);
         var maxPeak = frequencyHz <= 10e6 ? (highZ ? 10.0 : 5.0) : (highZ ? 4.0 : 2.0);
-        ValidateRange(amplitudeVpp, 0.001, maxAmplitude, nameof(amplitudeVpp));
+        ValidateRange(amplitudeVpp, highZ ? profile.MinimumHighZAmplitude : 0.001, maxAmplitude, nameof(amplitudeVpp));
         if (!double.IsFinite(offsetV) || Math.Abs(offsetV) + amplitudeVpp / 2 > maxPeak)
             throw new ArgumentOutOfRangeException(nameof(offsetV), "Offset und Amplitude überschreiten die dokumentierte Pegelhüllkurve.");
     }
     private static string Number(double value) => value.ToString("G17", CultureInfo.InvariantCulture);
+    private async Task<string> QuerySettingAsync(string command, CancellationToken token)
+    {
+        var response = await transport.QueryAsync(command, token);
+        if (!string.IsNullOrWhiteSpace(response)) return response;
+
+        // The DGE2035 can complete an otherwise valid query with an empty frame.
+        // Retry the read command only. A second empty reply will fail parsing.
+        log?.Invoke($"Leere SCPI-Antwort auf {command}, Abfrage wird wiederholt.");
+        await Task.Delay(TimeSpan.FromMilliseconds(40), token);
+        return await transport.QueryAsync(command, token);
+    }
+
     private static double ParseNumber(string value)
     {
         if (!double.TryParse(value.Trim(), NumberStyles.Float, CultureInfo.InvariantCulture, out var result) || !double.IsFinite(result))
             throw new FormatException($"Ungültige numerische SCPI-Antwort {value}.");
         return result;
     }
-    private static OutputState ParseOutput(string value) => value.Trim() switch
+    private async Task<double> QueryImpedanceAsync(int channel, CancellationToken token)
     {
-        "0" => OutputState.Off, "1" => OutputState.On,
-        _ => throw new FormatException($"Ungültige Ausgangsantwort {value}.")
-    };
+        var response = (await QuerySettingAsync($"OUTPut{channel}:IMPedance?", token)).Trim();
+        return response.ToUpperInvariant() is "INF" or "INFINITY" or "HIGHZ" or "HIGH-Z"
+            ? 9.9e37 : ParseNumber(response);
+    }
+
+    private async Task<OutputState> QueryStateCoreAsync(string query, CancellationToken token) =>
+        ParseStateReply(query, (await QuerySettingAsync(query, token)).Trim());
+
+    private static OutputState ParseStateReply(string query, string response)
+    {
+        if (int.TryParse(response, NumberStyles.Integer, CultureInfo.InvariantCulture, out int value))
+            return value == 0 ? OutputState.Off : OutputState.On;
+        return response.ToUpperInvariant() switch
+        {
+            "OFF" => OutputState.Off,
+            "ON" => OutputState.On,
+            _ => throw new FormatException($"OWON {query} meldet {(response.Length == 0 ? "eine leere Antwort" : $"„{response}“")}.")
+        };
+    }
     private static DeviceInfo ParseIdentification(string response, ConnectionKind kind)
     {
         var parts = response.Trim().Split(',', 4);
         if (parts.Length != 4 || parts.Any(string.IsNullOrWhiteSpace)) throw new FormatException("*IDN?-Antwort enthält nicht vier Felder.");
+        if (!parts[0].Trim().Equals("OWON", StringComparison.OrdinalIgnoreCase))
+            throw new InvalidDataException("*IDN? meldet einen anderen Hersteller als OWON.");
         return new DeviceInfo(parts[0].Trim(), parts[1].Trim(), parts[2].Trim(), parts[3].Trim(), kind);
     }
     private async Task RunAsync(Func<CancellationToken, Task> action, CancellationToken ct)

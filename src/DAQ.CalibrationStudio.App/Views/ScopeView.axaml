@@ -84,7 +84,7 @@
             <Button Content="Neu erfassen" Command="{Binding RefreshCommand}" />
             <Button Content="Tiefenspeicher lesen" Command="{Binding ReadMemoryCommand}" />
           </WrapPanel>
-          <StackPanel Spacing="4" IsVisible="{Binding IsHardwareScope}">
+          <StackPanel Spacing="4">
             <TextBlock Classes="label" Text="Erfassungsmodus" />
             <ComboBox ItemsSource="{Binding AcquisitionModes}" SelectedItem="{Binding AcquisitionMode}"
                       HorizontalAlignment="Stretch" AutomationProperties.Name="PeakTech Erfassungsmodus" />
@@ -96,7 +96,7 @@
         <StackPanel Spacing="12">
           <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
             <TextBlock Classes="heading" Text="CH1" VerticalAlignment="Center" />
-            <CheckBox Grid.Column="1" Content="Anzeigen" IsChecked="{Binding Show1}" IsEnabled="{Binding CanShow1}" AutomationProperties.Name="CH1 anzeigen" />
+            <CheckBox Grid.Column="1" Content="Anzeigen" IsChecked="{Binding Show1}" IsEnabled="False" AutomationProperties.Name="CH1 anzeigen" />
           </Grid>
           <Grid ColumnDefinitions="*,*" ColumnSpacing="12">
             <StackPanel Spacing="4">
@@ -110,7 +110,7 @@
                         AutomationProperties.Name="CH1 Kopplung" />
             </StackPanel>
           </Grid>
-          <StackPanel Spacing="4" IsVisible="{Binding IsHardwareScope}">
+          <StackPanel Spacing="4">
             <TextBlock Classes="label" Text="Tastkopffaktor" />
             <ComboBox ItemsSource="{Binding ProbeFactors}" SelectedItem="{Binding Probe1}"
                       HorizontalAlignment="Stretch" AutomationProperties.Name="CH1 Tastkopffaktor" />
@@ -124,7 +124,7 @@
             <TextBlock Classes="heading" Text="CH2" VerticalAlignment="Center" />
             <CheckBox Grid.Column="1" Content="Anzeigen" IsChecked="{Binding Show2}" AutomationProperties.Name="CH2 anzeigen" />
           </Grid>
-          <StackPanel Spacing="4" IsVisible="{Binding IsHardwareScope}">
+          <StackPanel Spacing="4">
             <TextBlock Classes="label" Text="Tastkopffaktor" />
             <ComboBox ItemsSource="{Binding ProbeFactors}" SelectedItem="{Binding Probe2}"
                       HorizontalAlignment="Stretch" AutomationProperties.Name="CH2 Tastkopffaktor" />

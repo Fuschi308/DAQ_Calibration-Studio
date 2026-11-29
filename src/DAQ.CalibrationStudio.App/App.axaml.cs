@@ -9,7 +9,6 @@ using DAQ.CalibrationStudio.Daq;
 using DAQ.CalibrationStudio.Infrastructure.Persistence;
 using DAQ.CalibrationStudio.Infrastructure.Reporting;
 using DAQ.CalibrationStudio.Instruments;
-using DAQ.CalibrationStudio.Simulation;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 
@@ -49,7 +48,10 @@ public partial class App : Avalonia.Application
         base.OnFrameworkInitializationCompleted();
     }
 
-    public static ServiceProvider CreateServices(StudioPaths paths)
+    public static ServiceProvider CreateServices(StudioPaths paths) =>
+        CreateServices(paths, () => new Equipment(false, [new UsbDaqDevice(), .. HardwareInstruments.Create()]));
+
+    internal static ServiceProvider CreateServices(StudioPaths paths, Func<Equipment> createEquipment)
     {
         var collection = new ServiceCollection();
         collection.AddSingleton(paths);
@@ -59,18 +61,7 @@ public partial class App : Avalonia.Application
         collection.AddSingleton<IStudioStore>(_ => new SqliteStudioStore(paths.Database));
         collection.AddSingleton<ReportExporter>();
         collection.AddSingleton<DesktopFiles>();
-        collection.AddSingleton<SimulatedDesk>(services =>
-        {
-            try { return new SimulatedDesk(paths.SimulationFlash); }
-            catch (Exception ex) when (ex is InvalidDataException or System.Text.Json.JsonException or ArgumentException)
-            {
-                services.GetRequiredService<ILogger<App>>().LogError(ex,
-                    "Simulierter Flash ist fehlerhaft. Diese Sitzung nutzt Standardkoeffizienten ohne Flash-Datei.");
-                return new SimulatedDesk();
-            }
-        });
-        collection.AddSingleton(services => new DeviceManager(services.GetRequiredService<SimulatedDesk>().Equipment,
-            new Equipment(false, [new UsbDaqDevice(), .. HardwareInstruments.Create()]),
+        collection.AddSingleton(services => new DeviceManager(createEquipment(),
             services.GetRequiredService<ILogger<DeviceManager>>()));
         collection.AddSingleton<MeasurementHistory>();
         collection.AddSingleton<MeasurementMonitor>();

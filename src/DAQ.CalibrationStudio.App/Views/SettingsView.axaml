@@ -126,39 +126,6 @@
             </StackPanel>
           </Border>
 
-          <Border Classes="panel" Padding="18,14,18,16" IsVisible="{Binding ShowSimulation}">
-            <StackPanel Spacing="14">
-              <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
-                <TextBlock Classes="heading" Text="Simulation &amp; Hardwarebetrieb" VerticalAlignment="Center" />
-                <c:StatusBadge Grid.Column="1" Content="Simulation aktiv" Tone="sim" IsVisible="{Binding IsSimulated}" />
-                <c:StatusBadge Grid.Column="1" Classes="outline" Content="Hardwarebetrieb" IsVisible="{Binding !IsSimulated}" />
-              </Grid>
-              <Button Classes="primary" Content="In Hardwarebetrieb wechseln" Command="{Binding SwitchModeCommand}" IsVisible="{Binding IsSimulated}" />
-              <Button Classes="primary" Content="Simulation starten" Command="{Binding SwitchModeCommand}" IsVisible="{Binding !IsSimulated}" />
-              <StackPanel Spacing="14" IsVisible="{Binding IsSimulated}">
-                <WrapPanel ItemSpacing="12" LineSpacing="8">
-                  <StackPanel Spacing="4">
-                    <TextBlock Classes="label" Text="Zeitraffer" />
-                    <ListBox Classes="segments" ItemsSource="{Binding SpeedOptions}" SelectedItem="{Binding Speed}"
-                             AutomationProperties.Name="Simulationsgeschwindigkeit" />
-                  </StackPanel>
-                  <StackPanel Spacing="4" Width="154">
-                    <TextBlock Classes="label" Text="Rauschfaktor" />
-                    <NumericUpDown Value="{Binding Noise}" Minimum="0" Increment="0.1" FormatString="0.0" AutomationProperties.Name="Simulierter Rauschfaktor" />
-                  </StackPanel>
-                  <Button Content="Rauschfaktor anwenden" Command="{Binding ApplyNoiseCommand}" VerticalAlignment="Bottom" />
-                </WrapPanel>
-                <WrapPanel ItemSpacing="12" LineSpacing="8">
-                  <StackPanel Spacing="4" Width="210">
-                    <TextBlock Classes="label" Text="Simulator" />
-                    <ComboBox ItemsSource="{Binding DeviceNames}" SelectedItem="{Binding FaultDevice}" HorizontalAlignment="Stretch"
-                              AutomationProperties.Name="Simulator für Fehlerprüfung" />
-                  </StackPanel>
-                  <Button Classes="danger" Content="Kommunikationsfehler auslösen" Command="{Binding InjectFaultCommand}" VerticalAlignment="Bottom" />
-                </WrapPanel>
-              </StackPanel>
-            </StackPanel>
-          </Border>
 
           <Border Classes="panel" Padding="18,14,18,16" IsVisible="{Binding ShowStorage}">
             <StackPanel Spacing="12">

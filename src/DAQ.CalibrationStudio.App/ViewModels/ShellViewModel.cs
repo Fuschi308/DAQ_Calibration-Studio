@@ -32,7 +32,6 @@ public sealed partial class ShellViewModel : ObservableObject
     private readonly LiveViewModel live;
     private readonly ProfilesViewModel profiles;
     private readonly HistoryViewModel history;
-    private readonly SettingsViewModel settings;
     private readonly DispatcherTimer timer;
     private DateTimeOffset noticeUntil;
     private int logRevision = -1;
@@ -42,8 +41,6 @@ public sealed partial class ShellViewModel : ObservableObject
     [ObservableProperty] private bool showLog;
     [ObservableProperty] private string logFilter = "Alle";
     [ObservableProperty] private IReadOnlyList<StudioLogEntry> logs = [];
-    [ObservableProperty] private string modeLabel = "Simulation";
-    [ObservableProperty] private bool isSimulated = true;
     [ObservableProperty] private string statusIdentity = "DAQ getrennt";
     [ObservableProperty] private string operatorLabel = "";
     [ObservableProperty] private string statusClock = "";
@@ -56,7 +53,6 @@ public sealed partial class ShellViewModel : ObservableObject
     [ObservableProperty] private bool hasNotice;
     [ObservableProperty] private ApprovalViewModel? approval;
     [ObservableProperty] private bool showApproval;
-    [ObservableProperty] private int speed = 1;
 
     public ShellViewModel(StudioSession session, OverviewViewModel overview, DevicesViewModel devicePage,
         LiveViewModel live, ProfilesViewModel profiles, HistoryViewModel history, SettingsViewModel settings)
@@ -67,7 +63,6 @@ public sealed partial class ShellViewModel : ObservableObject
         this.live = live;
         this.profiles = profiles;
         this.history = history;
-        this.settings = settings;
         page = overview;
         Navigation =
         [
@@ -101,11 +96,6 @@ public sealed partial class ShellViewModel : ObservableObject
             });
             ShowApproval = true;
         };
-        session.ModeChanged += () =>
-        {
-            overview.RefreshCoefficients();
-            Refresh();
-        };
         timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(200) };
         timer.Tick += (_, _) => Refresh();
     }
@@ -113,7 +103,6 @@ public sealed partial class ShellViewModel : ObservableObject
     public IReadOnlyList<NavItem> Navigation { get; }
     public IReadOnlyList<DeviceTile> Devices { get; }
     public string Version { get; } = typeof(ShellViewModel).Assembly.GetName().Version?.ToString(3) ?? "";
-    public int[] SpeedOptions { get; } = [1, 2, 5, 10];
     public string[] LogFilters { get; } = ["Alle", "Info", "Warnung", "Fehler"];
 
     public async Task InitializeAsync(bool startTimer = true)
@@ -176,12 +165,6 @@ public sealed partial class ShellViewModel : ObservableObject
 
     partial void OnCanTopActionChanged(bool value) => TopActionCommand.NotifyCanExecuteChanged();
 
-    partial void OnSpeedChanged(int value)
-    {
-        if (SpeedOptions.Contains(value))
-            session.Simulator.Speed = value;
-    }
-
     partial void OnLogFilterChanged(string value)
     {
         logRevision = -1;
@@ -217,20 +200,15 @@ public sealed partial class ShellViewModel : ObservableObject
     public void Refresh()
     {
         var eq = session.Devices.Active;
-        IsSimulated = eq.Simulated;
-        ModeLabel = !eq.Simulated ? "Hardware"
-            : eq.ScopeIsSimulated ? "Simulation" : "Simulation · Oszilloskop über USB";
-        if (Speed != session.Simulator.Speed)
-            Speed = session.Simulator.Speed;
         foreach (var device in Devices)
         {
-            var (label, tone) = Presentation.Connection(eq[device.Kind].Status, eq.IsDeviceSimulated(device.Kind));
+            var (label, tone) = Presentation.Connection(eq[device.Kind].Status, eq.Simulated);
             device.StatusText = label;
             device.StateTone = tone;
             device.IsSelected = Page == devicePage && devicePage.CurrentDevice == device.Kind;
         }
         var identity = eq.Daq.Status.Identity;
-        StatusIdentity = identity is null ? $"DAQ getrennt · {ModeLabel}" : string.Join(" · ",
+        StatusIdentity = identity is null ? "DAQ getrennt" : string.Join(" · ",
             new[] { identity.Model, identity.Revision is null ? null : $"Rev. {identity.Revision}", identity.Serial,
                 identity.Firmware is null ? null : $"FW {identity.Firmware}" }.OfType<string>());
         OperatorLabel = string.IsNullOrEmpty(session.Settings.Operator) ? "Prüfer offen" : $"Prüfer {session.Settings.Operator}";
@@ -257,6 +235,5 @@ public sealed partial class ShellViewModel : ObservableObject
         devicePage.Scope.SetScopeVisible(Page == devicePage && devicePage.ShowScope);
         if (Page == devicePage) devicePage.Tick();
         if (Page == live) live.Tick();
-        if (Page == settings) settings.Tick();
     }
 }
