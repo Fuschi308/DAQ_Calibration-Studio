@@ -13,6 +13,7 @@ public sealed class MeasurementHistory(ILogger<MeasurementHistory> log)
     private MeasurementTick? latest;
 
     public event Action<MeasurementTick>? Published;
+    public event Action? Interrupted;
 
     public MeasurementTick? Latest
     {
@@ -35,19 +36,24 @@ public sealed class MeasurementHistory(ILogger<MeasurementHistory> log)
             latest = null;
             frames.Clear();
         }
+        Interrupted?.Invoke();
     }
 
     public void Publish(DaqFrame frame, bool simulated)
     {
         var next = new MeasurementTick(frame, simulated);
+        bool interrupted = false;
         lock (sync)
         {
             if (latest is { } previous && (previous.Simulated != simulated || frame.Sequence <= previous.Frame.Sequence))
             {
+                interrupted = true;
                 frames.Clear();
             }
             else if (latest is { } last && (frame.Sequence > last.Frame.Sequence + 1 || frame.Time < last.Frame.Time))
             {
+                interrupted = true;
+                frames.Clear();
                 log.LogWarning("DAQ-Blocklücke oder Zeitrücksprung. Vorher {Previous}, jetzt {Current}", last.Frame.Sequence, frame.Sequence);
             }
             latest = next;
@@ -56,6 +62,7 @@ public sealed class MeasurementHistory(ILogger<MeasurementHistory> log)
             frames.Enqueue(next);
         }
 
+        if (interrupted) Interrupted?.Invoke();
         foreach (var handler in Published?.GetInvocationList() ?? [])
         {
             try
@@ -99,6 +106,7 @@ public sealed class MeasurementMonitor(DeviceManager manager, MeasurementHistory
             }
             catch (Exception ex)
             {
+                history.Clear();
                 if (ex.Message != lastError)
                     log.LogError(ex, "DAQ-Messdatenerfassung fehlgeschlagen");
                 lastError = ex.Message;

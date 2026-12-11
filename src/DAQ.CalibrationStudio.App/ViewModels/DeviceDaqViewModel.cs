@@ -27,6 +27,13 @@ public sealed partial class DeviceDaqViewModel(DevicesViewModel page, StudioSess
     private bool pollingDiagnostics;
     private DeviceIdentity? identity;
     private UsbDaqCalibrationStatus? calibration;
+    private readonly Dictionary<(string Id, int Point), FirmwarePoint> draft = [];
+    private DateTimeOffset? draftStarted;
+    internal void ResetDraft()
+    {
+        draftStarted = null;
+        draft.Clear();
+    }
 
     public DaqConfigurationViewModel Configuration { get; } = new(page, session);
 
@@ -146,8 +153,10 @@ public sealed partial class DeviceDaqViewModel(DevicesViewModel page, StudioSess
             acquisitionState = null;
             faults = 0;
             calibration = null;
+            ResetDraft();
             CalibrationReference = null;
             Configuration.Clear();
+            if (!status.Connected) session.SetRtd(null);
             lastDiagnostic = default;
             foreach (var channel in Channels) channel.SetCoefficient(null);
         }
@@ -189,12 +198,43 @@ public sealed partial class DeviceDaqViewModel(DevicesViewModel page, StudioSess
             new("Standardabweichung", Presentation.Value(spread, row.Definition, "0.000000")),
             new("Gültige Snapshots (5 s)", count.ToString(Presentation.German))
         ];
-        Raw = sample?.Raw?.ToString("N0", Presentation.German) ?? "—";
+        Raw = sample?.Counter?.ToString("N0", Presentation.German) ?? sample?.Raw?.ToString("N0", Presentation.German) ?? "—";
+        if (sample?.Counter is not null)
+        {
+            var rate = CounterRate(ticks, row.Id);
+            Statistics =
+            [
+                new("Rohzähler", Raw),
+                new("Zählrate · Hostzeit (ca.)", rate is double r ? $"{r:N2} Imp./s" : "—"),
+                new("Hinweis", "Diagnosewert ohne Gerätezeit, keine Frequenzprüfung.")
+            ];
+        }
         Correction = row.Coefficient is { } coefficient
             ? $"Gain {Presentation.Number(coefficient.Gain, "0.000000")} · Offset {Presentation.Value(coefficient.Offset, row.Definition)}"
             : "—";
         Computed = Presentation.Value(sample?.Corrected, row.Definition);
         Chart = Presentation.HistoryChart(ticks, row.Definition, row.ColorIndex, "Soll / Ist");
+    }
+
+    internal static double? CounterRate(IReadOnlyList<MeasurementTick> ticks, string id)
+    {
+        if (ticks.Count < 2) return null;
+        var duration = (ticks[^1].Frame.Time - ticks[0].Frame.Time).TotalSeconds;
+        if (duration < 0.5) return null;
+        decimal? first = null, previous = null;
+        DateTimeOffset? previousTime = null;
+        foreach (var tick in ticks)
+        {
+            if (previousTime is { } time && (tick.Frame.Time <= time || tick.Frame.Time - time > TimeSpan.FromSeconds(1)))
+                return null;
+            var count = tick.Frame.Samples.FirstOrDefault(sample => sample.ChannelId == id)?.Counter;
+            if (count is null || (id != "ENC1" && count < previous)) return null;
+            if (id == "ENC1" && Math.Abs((count - previous) ?? 0) > int.MaxValue) return null;
+            first ??= count;
+            previous = count;
+            previousTime = tick.Frame.Time;
+        }
+        return (double)(previous!.Value - first!.Value) / duration;
     }
 
     private async Task ReadCoefficientAsync(ChannelRow row)
@@ -309,7 +349,13 @@ public sealed partial class DeviceDaqViewModel(DevicesViewModel page, StudioSess
     }
 
     [RelayCommand(CanExecute = nameof(CanBeginCalibration))]
-    private Task BeginCalibrationAsync() => PerformCalibrationAsync((daq, token) => daq.BeginCalibrationAsync(token));
+    private Task BeginCalibrationAsync() => PerformCalibrationAsync(async (daq, token) =>
+    {
+        var opened = await daq.BeginCalibrationAsync(token);
+        ResetDraft();
+        draftStarted = DateTimeOffset.Now;
+        return opened;
+    });
 
     [RelayCommand(CanExecute = nameof(CanCapturePointOne))]
     private Task CapturePointOneAsync() => CapturePointAsync(1);
@@ -318,19 +364,73 @@ public sealed partial class DeviceDaqViewModel(DevicesViewModel page, StudioSess
     private Task CapturePointTwoAsync() => CapturePointAsync(2);
 
     private Task CapturePointAsync(int point) => SelectedChannel is { } channel && CalibrationReference is { } reference
-        ? PerformCalibrationAsync((daq, token) => daq.CaptureCalibrationPointAsync(channel.Id, point, reference, token))
+        ? PerformCalibrationAsync(async (daq, token) =>
+        {
+            var captured = await daq.CaptureCalibrationPointAsync(channel.Id, point, reference, token);
+            if (point == 1) draft.Remove((channel.Id, 2));
+            draft[(channel.Id, point)] = new(channel.Id, point, reference, captured.SampleCount!.Value,
+                captured.MeanAdcCode!.Value, captured.AdcCodeSpan!.Value);
+            CalibrationReference = null;
+            return captured;
+        })
         : Task.CompletedTask;
 
     [RelayCommand(CanExecute = nameof(CanAbortCalibration))]
-    private Task AbortCalibrationAsync() => PerformCalibrationAsync((daq, token) => daq.AbortCalibrationAsync(token));
+    private Task AbortCalibrationAsync() => PerformCalibrationAsync(async (daq, token) =>
+    {
+        var result = await daq.AbortCalibrationAsync(token);
+        ResetDraft();
+        return result;
+    });
 
     [RelayCommand(CanExecute = nameof(CanStoreCalibration))]
     private async Task StoreCalibrationAsync()
     {
+        var tester = session.Settings.Operator.Trim();
+        if (tester.Length == 0)
+        {
+            session.Say("Vor der Freigabe die Prüfer-Kennung in den Einstellungen speichern.");
+            return;
+        }
+        if (calibration is not { CanStore: true } before) return;
+        var points = draft.Values.OrderBy(p => p.Channel).ThenBy(p => p.Point).ToArray();
+        var identity = session.Devices.Active.Daq.Status.Identity;
+        if (identity is null) return;
         if (!await session.Files.ConfirmAsync("DAQ-Kalibrierung speichern",
-            "Der neue Kalibriersatz wird dauerhaft im EEPROM gespeichert und für weitere Messungen verwendet.",
-            "Im EEPROM speichern")) return;
-        await PerformCalibrationAsync((daq, token) => daq.StoreCalibrationAsync(token));
+            $"Prüfer {tester} · DAQ {identity.Serial} · Generation {before.Generation}\n" +
+            string.Join("\n", points.Select(p => $"{p.Channel} P{p.Point} · {p.Reference} {ChannelCatalog.Get(p.Channel).Unit}")) +
+            "\nNur in dieser Sitzung erfasste Punkte sind dokumentiert. Die Firmware aktiviert den gesamten Satz dauerhaft.",
+            "Im EEPROM speichern", "Kalibriersatz geprüft und freigegeben")) return;
+        await PerformCalibrationAsync(async (daq, token) =>
+        {
+            if (identity != daq.Status.Identity) throw new InvalidOperationException("DAQ gewechselt.");
+            var run = new RunResult(Guid.NewGuid(), draftStarted ?? DateTimeOffset.Now, DateTimeOffset.Now,
+                new TestProfile(Guid.NewGuid(), 1, "Firmware-Zweipunktjustierung", RunKind.Calibration, FitMethod.TwoPoint, [], true),
+                new(identity.Model, identity.Serial, identity.Firmware, identity.Revision), [], tester,
+                $"{session.Settings.Conditions} · Generation {before.Generation} · Geänderte Kanäle 0x{before.EditedChannels:X}. " +
+                "Nur Aufnahmen dieser Sitzung. Kein Nachweis einer unabhängigen Verifikation.",
+                false, RunOutcome.Released, [], []) { FirmwarePoints = points };
+            await session.Store.SaveRunAsync(run, token);
+            var intent = new Approval(Guid.NewGuid(), run.Id, DateTimeOffset.Now, tester,
+                "EEPROM freigegeben · Rückmeldung ausstehend", [], false);
+            await session.Store.AddApprovalAsync(intent, token);
+            UsbDaqCalibrationStatus result;
+            try
+            {
+                result = await daq.StoreCalibrationAsync(token, before);
+            }
+            catch (Exception ex)
+            {
+                await session.Store.AddApprovalAsync(intent with { Id = Guid.NewGuid(), Time = DateTimeOffset.Now,
+                    Target = "EEPROM nicht bestätigt", Error = ex.Message }, CancellationToken.None);
+                throw;
+            }
+            ResetDraft();
+            await session.Store.AddApprovalAsync(intent with { Id = Guid.NewGuid(), Time = DateTimeOffset.Now,
+                Target = $"EEPROM · Generation {result.Generation} bestätigt", Verified = true }, CancellationToken.None);
+            session.Say("Firmwaregeneration bestätigt. Protokoll unter Berichte verfügbar.");
+            return result;
+        });
     }
 
     private async Task PerformCalibrationAsync(Func<UsbDaqDevice, CancellationToken, Task<UsbDaqCalibrationStatus>> operation)

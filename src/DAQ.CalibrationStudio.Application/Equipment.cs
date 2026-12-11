@@ -80,6 +80,8 @@ public sealed class DeviceManager(Equipment equipment, ILogger<DeviceManager> lo
         }
     }
 
+    public string? ShutdownWarning { get; private set; }
+
     public async ValueTask DisposeAsync()
     {
         await gate.WaitAsync().ConfigureAwait(false);
@@ -92,6 +94,7 @@ public sealed class DeviceManager(Equipment equipment, ILogger<DeviceManager> lo
             }
             catch (Exception ex)
             {
+                ShutdownWarning = "Abschaltung nicht bestätigt. Ausgänge direkt am Prüfaufbau kontrollieren. " + ex.Message;
                 log.LogError(ex, "Beim Schließen ist ein oder sind mehrere Geräteausgänge unbekannt. Manuell kontrollieren.");
             }
             foreach (var session in Active.Sessions)
@@ -102,6 +105,7 @@ public sealed class DeviceManager(Equipment equipment, ILogger<DeviceManager> lo
                 }
                 catch (Exception ex)
                 {
+                    ShutdownWarning ??= $"Freigabe von {session.Status.Name} fehlgeschlagen. Ausgänge manuell prüfen.";
                     log.LogError(ex, "Gerätefreigabe fehlgeschlagen für {Device}", session.Status.Name);
                 }
             }

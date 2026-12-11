@@ -149,7 +149,7 @@
           <Border Background="{DynamicResource SubtleStrongBrush}" Padding="14,0">
             <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
               <c:StudioIcon Glyph="chip" Width="14" Height="14" />
-              <TextBlock Classes="label strong" Text="Hardware" />
+              <TextBlock Classes="label strong" Text="{Binding Mode}" />
             </StackPanel>
           </Border>
           <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="14" Margin="14,0" VerticalAlignment="Center">

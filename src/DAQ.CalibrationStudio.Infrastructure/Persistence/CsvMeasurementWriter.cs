@@ -46,7 +46,7 @@ public sealed class CsvMeasurementWriter : IAsyncDisposable
                     frame.Sequence.ToString(German),
                     frame.Time.ToLocalTime().ToString("O", German),
                     sample.ChannelId,
-                    sample.Raw?.ToString(German) ?? "",
+                    sample.Counter?.ToString(German) ?? sample.Raw?.ToString(German) ?? "",
                     Number(sample.Uncorrected), Number(sample.Corrected), Number(sample.Min), Number(sample.Max),
                     Number(sample.Setpoint), Number(sample.StdDev), sample.Count.ToString(German)
                 };

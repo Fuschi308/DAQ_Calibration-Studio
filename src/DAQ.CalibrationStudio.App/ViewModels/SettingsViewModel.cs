@@ -9,6 +9,7 @@ namespace DAQ.CalibrationStudio.App.ViewModels;
 public sealed partial class LimitSetting(ChannelDefinition channel, double initial) : ObservableObject
 {
     public string Id => channel.Id;
+    public string Key => StudioSession.LimitKey(channel);
     public string Label => $"{channel.Id} · {channel.Name}";
     public string Unit => channel.Quantity == Quantity.Frequency ? "ppm" : channel.Unit;
     [ObservableProperty] private double value = initial;
@@ -58,6 +59,11 @@ public sealed partial class SettingsViewModel : ObservableObject
     public SettingsViewModel(StudioSession session)
     {
         this.session = session;
+        session.RtdChanged += () => Limits = Limits.Select(limit =>
+        {
+            var definition = session.Resolve(ChannelCatalog.Get(limit.Id));
+            return limit.Key == StudioSession.LimitKey(definition) ? limit : new LimitSetting(definition, session.Tolerance(definition));
+        }).ToArray();
         session.SettingsChanged += () =>
         {
             if (!loaded) Reload();
@@ -81,11 +87,29 @@ public sealed partial class SettingsViewModel : ObservableObject
     [RelayCommand]
     private Task SaveAsync() => session.PerformAsync(async () =>
     {
-        var saved = Limits.ToDictionary(limit => limit.Id, limit =>
-            double.IsFinite(limit.Value) && limit.Value >= 0 ? limit.Value : throw new ArgumentException($"{limit.Id}: Ungültige Toleranz."));
+        var saved = session.Settings.Tolerances?.ToDictionary() ?? new Dictionary<string, double>();
+        foreach (var limit in Limits) saved[limit.Key] =
+            double.IsFinite(limit.Value) && limit.Value >= 0 ? limit.Value : throw new ArgumentException($"{limit.Id}: Ungültige Toleranz.");
         await session.SaveSettingsAsync(new StudioSettings(Operator.Trim(), Conditions.Trim(), LightTheme, References.Select(reference => reference.Read()).ToArray(),
             saved));
     }, "Einstellungen gespeichert.");
+
+    public bool CanLaunchSimulation => !session.Devices.Active.Simulated;
+
+    [RelayCommand]
+    private Task LaunchSimulationAsync() => session.PerformAsync(() =>
+    {
+        if (!CanLaunchSimulation) return Task.CompletedTask;
+        string executable = Environment.ProcessPath ?? throw new InvalidOperationException("Programmpfad unbekannt.");
+        var start = new ProcessStartInfo(executable) { UseShellExecute = false };
+        if (Path.GetFileNameWithoutExtension(executable).Equals("dotnet", StringComparison.OrdinalIgnoreCase))
+            start.ArgumentList.Add(Environment.GetCommandLineArgs()[0]);
+        start.ArgumentList.Add("--simulation");
+        start.ArgumentList.Add("--data-dir");
+        start.ArgumentList.Add(Path.Combine(session.Paths.Root, "Simulation"));
+        using var process = Process.Start(start);
+        return Task.CompletedTask;
+    });
 
     [RelayCommand]
     private Task OpenDataAsync() => session.PerformAsync(() =>
@@ -108,7 +132,7 @@ public sealed partial class SettingsViewModel : ObservableObject
         Conditions = session.Settings.Conditions;
         LightTheme = session.Settings.LightTheme;
         Limits = ChannelCatalog.All.Where(channel => !channel.Unwired && channel.Quantity != Quantity.Digital)
-            .Select(channel => new LimitSetting(channel, session.Tolerance(channel))).ToArray();
+            .Select(session.Resolve).Select(channel => new LimitSetting(channel, session.Tolerance(channel))).ToArray();
         References = DeviceNames.Skip(1).Select(model => new ReferenceSetting(session.Settings.References?.FirstOrDefault(reference => reference.Model == model)
             ?? new ReferenceInfo(model))).ToArray();
         loaded = true;

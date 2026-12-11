@@ -184,7 +184,10 @@ public sealed partial class DeviceSourceViewModel(DevicesViewModel page, StudioS
                 SetPanel(panel);
             }
             else if (current is not null)
+            {
                 SetReading(current);
+                SetReportedOutput(current.Output);
+            }
         }
         catch (OperationCanceledException) { }
         catch (Exception error)
@@ -285,6 +288,12 @@ public sealed partial class DeviceSourceViewModel(DevicesViewModel page, StudioS
         await page.PerformAsync(async (equipment, ct) =>
         {
             equipment.Require(DeviceKind.Fnirsi, DeviceCapability.AnalogSource);
+            if (equipment.Simulated)
+            {
+                SetReading(await equipment.Source.ApplyAsync(quantity, 0, false, ct));
+                SetReportedOutput(OutputState.Off);
+                return;
+            }
             var device = (FnirsiDevice)equipment.Source;
             await device.SetOutputModeAsync(quantity, ct);
             panel = await device.ReadPanelAsync(ct);
@@ -306,6 +315,17 @@ public sealed partial class DeviceSourceViewModel(DevicesViewModel page, StudioS
             await session.Devices.UseAsync(async (equipment, ct) =>
             {
                 equipment.Require(DeviceKind.Fnirsi, DeviceCapability.AnalogSource);
+                if (equipment.Simulated)
+                {
+                    var current = await equipment.Source.ReadAsync(ct);
+                    var result = await equipment.Source.ApplyAsync(current.Quantity, current.Confirmed ?? 0, enable, ct);
+                    await Avalonia.Threading.Dispatcher.UIThread.InvokeAsync(() =>
+                    {
+                        SetReading(result);
+                        SetReportedOutput(result.Output);
+                    });
+                    return;
+                }
                 var device = (FnirsiDevice)equipment.Source;
                 if (enable)
                 {

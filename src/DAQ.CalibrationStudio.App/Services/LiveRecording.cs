@@ -8,7 +8,9 @@ namespace DAQ.CalibrationStudio.App.Services;
 public sealed class LiveRecording(MeasurementHistory history, ILogger<LiveRecording> log) : IAsyncDisposable
 {
     private Recording? recording;
-    public bool Active => Volatile.Read(ref recording) is { Running.IsCompleted: false };
+    private volatile string? interruption;
+    public string? Interruption => interruption;
+    public bool Active => interruption is null && Volatile.Read(ref recording) is { Running.IsCompleted: false };
     public string? LastPath { get; private set; }
 
     public void Start(string path, bool simulated)
@@ -16,11 +18,22 @@ public sealed class LiveRecording(MeasurementHistory history, ILogger<LiveRecord
         if (recording is not null)
             throw new InvalidOperationException("Beenden Sie die vorherige Aufzeichnung.");
         var queue = Channel.CreateBounded<MeasurementTick>(new BoundedChannelOptions(512) { SingleReader = true });
-        var current = new Recording(queue, DrainAsync(), OnTick);
+        interruption = null;
+        var current = new Recording(queue, DrainAsync(), OnTick, OnInterrupt);
         recording = current;
         LastPath = path;
+        history.Interrupted += current.OnInterrupt;
         history.Published += current.OnTick;
         log.LogInformation("Messaufzeichnung gestartet. Datei {Path}, Simulation {Simulation}", path, simulated);
+
+        void OnInterrupt()
+        {
+            if (queue.Writer.TryComplete())
+            {
+                interruption = "Aufzeichnung beendet · DAQ-Verbindung oder Messfolge unterbrochen.";
+                log.LogWarning("Aufzeichnung nach Unterbrechung beendet. Datei {Path}", path);
+            }
+        }
 
         void OnTick(MeasurementTick tick)
         {
@@ -39,6 +52,7 @@ public sealed class LiveRecording(MeasurementHistory history, ILogger<LiveRecord
             catch (Exception ex)
             {
                 queue.Writer.TryComplete();
+                interruption = $"Aufzeichnung fehlgeschlagen · {ex.Message}";
                 log.LogError(ex, "Messaufzeichnung fehlgeschlagen. Datei {Path}", path);
                 throw;
             }
@@ -50,6 +64,7 @@ public sealed class LiveRecording(MeasurementHistory history, ILogger<LiveRecord
         var current = Interlocked.Exchange(ref recording, null);
         if (current is null)
             return;
+        history.Interrupted -= current.OnInterrupt;
         history.Published -= current.OnTick;
         current.Queue.Writer.TryComplete();
         await current.Running.ConfigureAwait(false);
@@ -62,5 +77,5 @@ public sealed class LiveRecording(MeasurementHistory history, ILogger<LiveRecord
         catch (Exception) { /* DrainAsync already logged the write error. */ }
     }
 
-    private sealed record Recording(Channel<MeasurementTick> Queue, Task Running, Action<MeasurementTick> OnTick);
+    private sealed record Recording(Channel<MeasurementTick> Queue, Task Running, Action<MeasurementTick> OnTick, Action OnInterrupt);
 }

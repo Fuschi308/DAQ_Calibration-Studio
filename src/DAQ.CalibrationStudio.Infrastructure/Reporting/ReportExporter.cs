@@ -42,6 +42,8 @@ public sealed class ReportExporter
                 reference.CalibratedOn?.ToString("dd.MM.yyyy", German) ?? "", reference.Certificate ?? "",
                 DisplayNumber(reference.Uncertainty), reference.Traceable ? "Ja" : "Nein");
         output.AppendLine();
+        if (run.FirmwarePoints is { } captured)
+            foreach (var point in captured) Row(output, "Firmware-Aufnahme", point.Summary);
         Row(output, "Messpunkte");
         Row(output, "Kanal", "Messgröße", "Sollwert angefordert", "Sollwert bestätigt", "unabhängige Referenz", "Referenzwert", "Istwert", "unkorrigiert", "Abweichung", "Streuung", "Messwerte", "Toleranz", "Bewertung", "erweiterte Unsicherheit");
         foreach (var point in run.Points)
@@ -110,6 +112,11 @@ public sealed class ReportExporter
             AddRow(refs, reference.Model, reference.Serial ?? "–", reference.Accuracy ?? "–",
                 reference.CalibratedOn?.ToString("dd.MM.yyyy", German) ?? "–", reference.Certificate ?? "–",
                 Number(reference.Uncertainty), reference.Traceable ? "Ja" : "Nein");
+        if (run.FirmwarePoints is { } captured)
+        {
+            AddHeading(section, "Firmware-Aufnahmen · externe Referenz laut Prüfer");
+            foreach (var point in captured) section.AddParagraph(point.Summary);
+        }
         AddHeading(section, "Prüfpunkte und Ergebnisse");
         var points = AddTable(section, ["Kanal", "Größe", "Soll anfg.", "Soll best.", "Ref. unabh.", "Referenz", "Istwert", "Abweichung", "Streuung", "n", "Toleranz", "Bewertung", "erw. Unsich."]);
         foreach (var point in run.Points)
@@ -212,6 +219,7 @@ public sealed class ReportExporter
 
     private static string OutcomeText(RunOutcome outcome) => outcome switch
     {
+        RunOutcome.Released => "Freigegeben · Speicherstatus siehe Schreibprotokoll",
         RunOutcome.Passed => "Bestanden",
         RunOutcome.Failed => "Nicht bestanden",
         RunOutcome.Aborted => "Abgebrochen",

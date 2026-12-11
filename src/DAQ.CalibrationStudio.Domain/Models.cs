@@ -6,7 +6,7 @@ public enum Quantity { Voltage, Current, Resistance, Frequency, Digital }
 public enum ChannelGroup { Analog, Rtd, Counter, Digital }
 public enum FitMethod { SinglePoint, OffsetOnly, TwoPoint, Regression }
 public enum RunKind { Functional, Calibration, Verification }
-public enum RunOutcome { Passed, Failed, Aborted, Error }
+public enum RunOutcome { Passed, Failed, Aborted, Error, Released }
 public enum StepKind { AnalogPoint, FrequencyPoint, DigitalPoint, Wait }
 
 public sealed record ChannelDefinition(
@@ -20,7 +20,7 @@ public sealed record ChannelDefinition(
 
 public sealed record ChannelSample(
     string ChannelId, int? Raw, double? Uncorrected, double? Corrected,
-    double? Min, double? Max, double? Setpoint, double? StdDev = null, int Count = 1);
+    double? Min, double? Max, double? Setpoint, double? StdDev = null, int Count = 1, decimal? Counter = null);
 
 public sealed record DaqFrame(
     long Sequence, DateTimeOffset Time, IReadOnlyList<ChannelSample> Samples, bool DeviceTimed = false);
@@ -45,7 +45,7 @@ public sealed record DaqIdentity(
 
 public sealed record PointResult(
     string ChannelId, Quantity Quantity, double Requested, double? Confirmed, double? IndependentReference,
-    double Reference, double Measured, double Uncorrected, double StandardDeviation, int Samples,
+    double Reference, double Measured, double? Uncorrected, double StandardDeviation, int Samples,
     double Error, double? PercentReading, double? PercentSpan, double Tolerance, bool Passed,
     double? ExpandedUncertainty = null);
 
@@ -58,6 +58,13 @@ public sealed record Coefficient(double Gain, double Offset, int Version = 0, Da
 public sealed record Adjustment(
     string ChannelId, Coefficient Original, Coefficient Proposed, double MaxResidual, double? Tur = null);
 
+public sealed record FirmwarePoint(string Channel, int Point, decimal Reference, uint Samples,
+    double MeanAdc, uint Span)
+{
+    public string Summary => $"{Channel} · P{Point} · {Reference} {ChannelCatalog.Get(Channel).Unit} · " +
+        $"ADC {MeanAdc:F3} · Spanne {Span} · n={Samples}";
+}
+
 public sealed record RunResult(
     Guid Id, DateTimeOffset Started, DateTimeOffset Finished, TestProfile Profile,
     DaqIdentity Daq, IReadOnlyList<ReferenceInfo> References,
@@ -65,6 +72,7 @@ public sealed record RunResult(
     IReadOnlyList<PointResult> Points, IReadOnlyList<Adjustment> Adjustments, string? Error = null,
     IReadOnlyList<ChannelDefinition>? Channels = null, IReadOnlyList<int>? SkippedSteps = null)
 {
+    public IReadOnlyList<FirmwarePoint>? FirmwarePoints { get; init; }
     public string DisplayId => $"PR-{Started:yyyy}-{Id.ToString("N")[..8].ToUpperInvariant()}";
 }
 

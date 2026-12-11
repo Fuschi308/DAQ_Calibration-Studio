@@ -16,6 +16,7 @@
     <PackageReference Include="Microsoft.Extensions.Logging" Version="10.0.15" />
   </ItemGroup>
   <ItemGroup>
+    <ProjectReference Include="..\DAQ.CalibrationStudio.Simulation\DAQ.CalibrationStudio.Simulation.csproj" />
     <ProjectReference Include="..\DAQ.CalibrationStudio.Application\DAQ.CalibrationStudio.Application.csproj" />
     <ProjectReference Include="..\DAQ.CalibrationStudio.Infrastructure\DAQ.CalibrationStudio.Infrastructure.csproj" />
     <ProjectReference Include="..\DAQ.CalibrationStudio.Instruments\DAQ.CalibrationStudio.Instruments.csproj" />

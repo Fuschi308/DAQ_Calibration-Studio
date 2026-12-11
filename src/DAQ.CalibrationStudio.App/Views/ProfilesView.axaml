@@ -175,8 +175,9 @@
           <Border Classes="panel" Padding="18,14,18,16">
             <StackPanel Spacing="10">
               <TextBlock Classes="heading" Text="Ausführung" />
+              <TextBlock Text="{Binding StartHint}" TextWrapping="Wrap" />
               <WrapPanel ItemSpacing="6" LineSpacing="6">
-                <Button Classes="primary" Content="▷  Prüfablauf starten" Command="{Binding StartCommand}" />
+                <Button Classes="primary" Content="{Binding StartLabel}" Command="{Binding StartCommand}" />
                 <Button Content="Pause" Command="{Binding PauseCommand}" />
                 <Button Content="Fortsetzen" Command="{Binding ResumeCommand}" />
                 <Button Content="Schritt überspringen" Command="{Binding SkipCommand}" />

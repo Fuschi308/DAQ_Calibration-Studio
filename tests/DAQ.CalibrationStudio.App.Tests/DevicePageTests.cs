@@ -136,6 +136,10 @@ public sealed class DevicePageTests
             window.UpdateLayout();
 
             Assert.True(configuration.IsLoaded);
+            var rtd = page.Daq.Channels.Single(row => row.Id == "RTD2");
+            Assert.StartsWith("PT1000", rtd.Range);
+            Assert.Equal(3900, rtd.Definition.Maximum);
+            Assert.Equal(0.8, rtd.Definition.Tolerance);
             Assert.Equal(8, configuration.DigitalInputs.Count);
             Assert.Equal(4, configuration.RtdInputs.Count);
             var input = view.GetVisualDescendants().OfType<NumericUpDown>()

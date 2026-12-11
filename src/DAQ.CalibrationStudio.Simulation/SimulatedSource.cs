@@ -5,8 +5,8 @@ namespace DAQ.CalibrationStudio.Simulation;
 
 public sealed class SimulatedSource(SimulatedDesk desk) : SimulatedSession(
     DeviceKind.Fnirsi, "FNIRSI SG-004A", "USB · COM (sim.)",
-    DeviceCapability.AnalogSource | DeviceCapability.Diagnostics,
-    new("SG-004A", "SIM-SG-018", "SIM 1.0")), IAnalogSource
+    DeviceCapability.AnalogSource | DeviceCapability.Diagnostics | DeviceCapability.SetpointOnly,
+    new("SG-004A", "SIM-SG-018", "SIM 1.0")), IManualSetpointSource
 {
     private Quantity quantity;
     private double requested;
@@ -42,6 +42,9 @@ public sealed class SimulatedSource(SimulatedDesk desk) : SimulatedSession(
         enabled = output;
         return Task.FromResult(Readback());
     }
+
+    public Task<SourceReading> WriteSetpointAsync(Quantity mode, double setpoint, CancellationToken ct) =>
+        ApplyAsync(mode, setpoint, enabled, ct);
 
     public Task<SourceReading> ReadAsync(CancellationToken ct) => Ready(ct, Readback());
 

@@ -11,7 +11,7 @@
         <TextBlock Classes="secondary" Text="Mehrkanalanalyse unabhängig vom Prüfablauf" TextWrapping="Wrap" />
       </StackPanel>
       <WrapPanel Grid.Column="2" HorizontalAlignment="Right" VerticalAlignment="Center" ItemSpacing="8" LineSpacing="5">
-        <ListBox Classes="segments" ItemsSource="{Binding Windows}" SelectedItem="{Binding Window}"
+        <ListBox IsEnabled="{Binding !IsHeld}" Classes="segments" ItemsSource="{Binding Windows}" SelectedItem="{Binding Window}"
                  VerticalAlignment="Center" AutomationProperties.Name="Zeitfenster der Messdaten" />
         <Button Classes="tool" Content="Anzeige anhalten" Command="{Binding HoldCommand}" IsVisible="{Binding !IsHeld}" />
         <Button Classes="tool" Content="Live fortsetzen" Command="{Binding HoldCommand}" IsVisible="{Binding IsHeld}" />
@@ -25,10 +25,10 @@
             <Grid RowDefinitions="46,*,Auto">
               <Grid ColumnDefinitions="*,Auto" Margin="18,0,12,0">
                 <TextBlock Classes="heading" Text="Kanäle" VerticalAlignment="Center" />
-                <Button Grid.Column="1" Classes="tool" Content="Fenster leeren" Command="{Binding ClearCommand}" VerticalAlignment="Center" />
+                <Button Grid.Column="1" Classes="tool" IsEnabled="{Binding !IsHeld}" Content="Fenster leeren" Command="{Binding ClearCommand}" VerticalAlignment="Center" />
               </Grid>
               <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
-                <ItemsControl ItemsSource="{Binding Channels}" Margin="12,0,12,8">
+                <ItemsControl IsEnabled="{Binding !IsHeld}" ItemsSource="{Binding Channels}" Margin="12,0,12,8">
                   <ItemsControl.ItemTemplate>
                     <DataTemplate>
                       <Grid ColumnDefinitions="20,10,*,Auto" ColumnSpacing="6" MinHeight="26" ToolTip.Tip="{Binding Name}">

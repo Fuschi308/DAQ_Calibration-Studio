@@ -15,8 +15,9 @@ public static class ChannelCatalog
         new ChannelDefinition("RTD3", "Temperatur 3", Quantity.Resistance, ChannelGroup.Rtd, 0, 3900, 0.8, "PT1000 · 3-Leiter", "RTD 3", 2.4 / 3900),
         new ChannelDefinition("RTD4", "Temperatur 4", Quantity.Resistance, ChannelGroup.Rtd, 0, 3900, 0.8, "PT1000 · 2-Leiter", "RTD 4", 2.4 / 3900),
         new ChannelDefinition("ENC1", "Quadraturencoder", Quantity.Frequency, ChannelGroup.Counter, 0, 1_000_000, 50, "RS422 A/B, 4-fach", "TIM Encoder"),
-        new ChannelDefinition("HSC1", "Zähler 1", Quantity.Frequency, ChannelGroup.Counter, 0, 1_000_000, 50, "24 V · nicht belegt", "TIM", Unwired: true),
-        new ChannelDefinition("HSC2", "Zähler 2", Quantity.Frequency, ChannelGroup.Counter, 0, 1_000_000, 50, "5 V · nicht belegt", "TIM", Unwired: true),
+        new ChannelDefinition("HSC4", "Zähler 4", Quantity.Frequency, ChannelGroup.Counter, 0, 1_000_000, 50, "Rohzähler", "TIM"),
+        new ChannelDefinition("HSC5", "Zähler 5", Quantity.Frequency, ChannelGroup.Counter, 0, 1_000_000, 50, "Rohzähler", "TIM"),
+        new ChannelDefinition("HSC6", "Zähler 6", Quantity.Frequency, ChannelGroup.Counter, 0, 1_000_000, 50, "Rohzähler", "TIM"),
         new ChannelDefinition("DI1", "Digitaleingang 1", Quantity.Digital, ChannelGroup.Digital, 0, 1, 0, "24 V · Loopback DO1", "Digital I/O", DigitalOutput: "DO1"),
         new ChannelDefinition("DI2", "Digitaleingang 2", Quantity.Digital, ChannelGroup.Digital, 0, 1, 0, "24 V · Loopback DO2", "Digital I/O", DigitalOutput: "DO2"),
         new ChannelDefinition("DI3", "Digitaleingang 3", Quantity.Digital, ChannelGroup.Digital, 0, 1, 0, "24 V · Loopback DO3", "Digital I/O", DigitalOutput: "DO3"),
@@ -26,6 +27,19 @@ public static class ChannelCatalog
         new ChannelDefinition("DI7", "Digitaleingang 7", Quantity.Digital, ChannelGroup.Digital, 0, 1, 0, "DI7", "Digital I/O"),
         new ChannelDefinition("DI8", "Digitaleingang 8", Quantity.Digital, ChannelGroup.Digital, 0, 1, 0, "DI8", "Digital I/O")
     });
+
+    public static ChannelDefinition WithRtd(ChannelDefinition channel, IReadOnlyList<int>? ohms)
+    {
+        if (ohms is null || channel.Group != ChannelGroup.Rtd) return channel;
+        int resistance = ohms[channel.Id[^1] - '1'];
+        if (resistance is not (100 or 1000)) throw new ArgumentOutOfRangeException(nameof(ohms));
+        var range = resistance == 100 ? 390d : 3900d;
+        return channel with
+        {
+            Range = $"PT{resistance} · {channel.Range.Split('·')[^1].Trim()}",
+            Maximum = range, Tolerance = resistance == 100 ? 0.08 : 0.8, AdcScale = 2.4 / range
+        };
+    }
 
     public static ChannelDefinition Get(string id) => All.FirstOrDefault(channel => channel.Id == id)
         ?? throw new ArgumentException($"Unbekannter Kanal {id}.", nameof(id));

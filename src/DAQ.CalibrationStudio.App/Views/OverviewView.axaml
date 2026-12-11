@@ -30,7 +30,7 @@
               <DockPanel Margin="18,12,14,7" LastChildFill="True">
                 <WrapPanel DockPanel.Dock="Right" Orientation="Horizontal" ItemSpacing="6" HorizontalAlignment="Right">
                   <Button Classes="tool" Content="Auswahl umschalten" Command="{Binding SelectAllCommand}" />
-                  <Button Classes="tool" Content="Alle Analogkanäle kalibrieren" Command="{Binding CalibrateAllCommand}" />
+                  <Button Classes="tool" Content="Alle Analogkanäle prüfen" Command="{Binding CalibrateAllCommand}" />
                 </WrapPanel>
                 <TextBlock Classes="heading" Text="Kalibrierübersicht · DAQ-Messkanäle" VerticalAlignment="Center"
                            TextTrimming="CharacterEllipsis" />
@@ -225,9 +225,10 @@
                 <TextBlock Grid.Column="1" Text="{Binding ReferenceNotice}" TextWrapping="Wrap" />
               </Grid>
             </Border>
+            <TextBlock Text="{Binding StartHint}" TextWrapping="Wrap" />
             <TextBlock Classes="label" Text="{Binding ChannelCountText}" TextWrapping="Wrap" />
             <WrapPanel ItemSpacing="6" LineSpacing="6">
-              <Button Classes="primary" Content="▷  Kalibrierung starten" Command="{Binding StartCommand}" />
+              <Button Classes="primary" Content="{Binding StartLabel}" Command="{Binding StartCommand}" />
               <Button Content="Pause" Command="{Binding PauseCommand}" IsVisible="{Binding !CanResume}" />
               <Button Content="Fortsetzen" Command="{Binding ResumeCommand}" IsVisible="{Binding CanResume}" />
               <Button Classes="danger" Content="Abbrechen" Command="{Binding CancelCommand}" />

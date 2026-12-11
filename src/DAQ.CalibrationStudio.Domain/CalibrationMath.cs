@@ -55,7 +55,7 @@ public static class CalibrationMath
         if (method == FitMethod.SinglePoint || points.Count == 0)
             return null;
         if (!double.IsFinite(active.Gain) || active.Gain <= 0 || !double.IsFinite(active.Offset) ||
-            points.Any(point => !double.IsFinite(point.Uncorrected) || !double.IsFinite(point.Reference)))
+            points.Any(point => point.Uncorrected is not double raw || !double.IsFinite(raw) || !double.IsFinite(point.Reference)))
             throw new ArgumentException("Ungültige Koeffizienten oder Messwerte.");
 
         double gain;
@@ -63,7 +63,7 @@ public static class CalibrationMath
         if (method == FitMethod.OffsetOnly)
         {
             gain = active.Gain;
-            offset = points.Average(point => point.Reference - gain * point.Uncorrected);
+            offset = points.Average(point => point.Reference - gain * point.Uncorrected!.Value);
         }
         else
         {
@@ -74,10 +74,10 @@ public static class CalibrationMath
                 throw new InvalidOperationException($"{channel}: Für den Gain sind zwei unterschiedliche Referenzpunkte erforderlich.");
 
             var meanReference = method == FitMethod.TwoPoint ? low.Reference : points.Average(point => point.Reference);
-            var meanMeasured = method == FitMethod.TwoPoint ? low.Uncorrected : points.Average(point => point.Uncorrected);
+            var meanMeasured = method == FitMethod.TwoPoint ? low.Uncorrected!.Value : points.Average(point => point.Uncorrected!.Value);
             var slope = method == FitMethod.TwoPoint
-                ? (high.Uncorrected - low.Uncorrected) / (high.Reference - low.Reference)
-                : points.Sum(point => (point.Reference - meanReference) * (point.Uncorrected - meanMeasured))
+                ? (high.Uncorrected!.Value - low.Uncorrected!.Value) / (high.Reference - low.Reference)
+                : points.Sum(point => (point.Reference - meanReference) * (point.Uncorrected!.Value - meanMeasured))
                     / points.Sum(point => Math.Pow(point.Reference - meanReference, 2));
             if (!double.IsFinite(slope) || slope <= 0)
                 throw new InvalidOperationException($"{channel}: Steigung ist nicht plausibel.");
@@ -85,7 +85,7 @@ public static class CalibrationMath
             offset = meanReference - gain * meanMeasured;
         }
 
-        var residual = points.Max(point => Math.Abs(gain * point.Uncorrected + offset - point.Reference));
+        var residual = points.Max(point => Math.Abs(gain * point.Uncorrected!.Value + offset - point.Reference));
         var ratios = points.Where(point => point.ExpandedUncertainty is > 0)
             .Select(point => point.Tolerance / point.ExpandedUncertainty!.Value).ToArray();
         return new Adjustment(channel, active, new Coefficient(gain, offset, checked(active.Version + 1)),

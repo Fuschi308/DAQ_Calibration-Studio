@@ -31,6 +31,8 @@
                   <TextBox Text="{Binding Conditions}" MinWidth="300" AutomationProperties.Name="Umgebungs- und Prüfbedingungen" />
                 </StackPanel>
               </Grid>
+              <Button Content="Simulation in eigenem Fenster starten" IsVisible="{Binding CanLaunchSimulation}"
+                      Command="{Binding LaunchSimulationCommand}" />
               <ToggleSwitch Content="Helles Farbschema" IsChecked="{Binding LightTheme}" OnContent="Ein" OffContent="Aus" />
               <Button Classes="primary" Content="Einstellungen speichern" Command="{Binding SaveCommand}" />
             </StackPanel>

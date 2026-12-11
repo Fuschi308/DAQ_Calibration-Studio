@@ -7,12 +7,14 @@ public sealed class StudioPaths
 {
     public StudioPaths(string[] args)
     {
+        Simulation = args.Contains("--simulation");
         var index = Array.IndexOf(args, "--data-dir");
         Root = Path.GetFullPath(index >= 0 && index + 1 < args.Length
             ? args[index + 1]
             : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "DAQ Calibration Studio"));
     }
 
+    public bool Simulation { get; }
     public string Root { get; }
     public string Database => Path.Combine(Root, "studio.sqlite3");
     public string Recordings => Path.Combine(Root, "recordings");
@@ -38,7 +40,15 @@ public sealed class DesktopFiles
         return file?.TryGetLocalPath();
     }
 
-    public async Task<bool> ConfirmAsync(string title, string message, string action, string? acknowledgement = null)
+    public Task<bool> ConfirmChannelAsync(DAQ.CalibrationStudio.Domain.ChannelDefinition channel, CancellationToken ct) =>
+        Avalonia.Threading.Dispatcher.UIThread.InvokeAsync(() => ConfirmAsync(
+            $"Geführte Prüfung · {channel.Id}",
+            $"FNIRSI meldet AUS. Anschluss für {channel.Id} ({channel.Range}) und Messart kontrollieren. " +
+            "Nach Bestätigung wird der Ausgang für die Messpunkte dieses Kanals eingeschaltet. " +
+            "Vergleich mit dem rückgelesenen Sollwert, ohne unabhängige Referenz oder Justierung.",
+            "Messung starten", "Anschluss und zulässigen Bereich geprüft", ct));
+
+    public async Task<bool> ConfirmAsync(string title, string message, string action, string? acknowledgement = null, CancellationToken ct = default)
     {
         if (Owner is null)
             return false;
@@ -77,6 +87,11 @@ public sealed class DesktopFiles
                 }
             }
         };
+        ct.ThrowIfCancellationRequested();
+        using var registration = ct.Register(() => Avalonia.Threading.Dispatcher.UIThread.Post(() =>
+        {
+            if (prompt.IsVisible) prompt.Close(false);
+        }));
         return await prompt.ShowDialog<bool>(Owner);
     }
 }

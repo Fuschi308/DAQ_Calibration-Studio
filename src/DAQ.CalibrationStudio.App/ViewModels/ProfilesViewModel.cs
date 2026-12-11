@@ -53,6 +53,8 @@ public sealed partial class ProfilesViewModel : ObservableObject
     [ObservableProperty] private IReadOnlyList<RunStepRow> runSteps = [];
     [ObservableProperty] private IReadOnlyList<ChartSeries> chart = [];
     [ObservableProperty] private bool canStart;
+    [ObservableProperty] private string startHint = "";
+    public string StartLabel => session.Guided ? "Geführt verifizieren" : "▷  Prüfablauf starten";
     [ObservableProperty] private bool canPause;
     [ObservableProperty] private bool canResume;
     [ObservableProperty] private bool canCancel;
@@ -86,18 +88,10 @@ public sealed partial class ProfilesViewModel : ObservableObject
     public void Tick()
     {
         var current = session.Engine.Progress;
-        var equipment = session.Devices.Active;
-        CanStart = !session.Busy && equipment.Daq.Status.Connected && equipment.Daq.Status.Has(DeviceCapability.Measurements) &&
-            Steps.Any(item => item.Step.Kind != Domain.StepKind.Wait) && Steps.All(item => item.Step.Kind switch
-            {
-                Domain.StepKind.AnalogPoint => equipment.Daq.Status.Has(DeviceCapability.Route) &&
-                    (Kind != "Kalibrierung" || equipment.Daq.Status.Has(DeviceCapability.Coefficients)) &&
-                    equipment.Source.Status.Connected && equipment.Source.Status.Has(DeviceCapability.AnalogSource),
-                Domain.StepKind.FrequencyPoint => equipment.Simulated && equipment.Generator.Status.Connected &&
-                    equipment.Generator.Status.Has(DeviceCapability.Quadrature),
-                Domain.StepKind.DigitalPoint => equipment.Daq.Status.Has(DeviceCapability.DigitalOutput),
-                _ => true
-            });
+        var reason = session.StartBlock(Steps.Select(item => item.Step.Kind));
+        if (reason is null && IsDirty) reason = "Profilentwurf vor dem Start speichern.";
+        CanStart = reason is null;
+        StartHint = reason ?? (session.Guided ? "Anschluss je Kanal bestätigen. Nur Verifikation, keine Justierung." : "");
         CanCancel = session.Engine.IsRunning;
         CanResume = CanCancel && current.State == EngineState.Paused;
         CanPause = CanCancel && current.State is EngineState.ConfiguringInstrument or EngineState.Settling or EngineState.Acquiring;

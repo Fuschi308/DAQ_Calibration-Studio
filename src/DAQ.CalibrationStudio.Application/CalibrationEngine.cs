@@ -10,7 +10,8 @@ public sealed record RunProgress(EngineState State, string Profile, int Step, in
     public double Percent => Total == 0 ? 0 : Math.Clamp((double)Step / Total * 100, 0, 100);
 }
 
-public sealed record RunRequest(TestProfile Profile, string Operator, string Conditions, IReadOnlyList<ReferenceInfo> References);
+public sealed record RunRequest(TestProfile Profile, string Operator, string Conditions, IReadOnlyList<ReferenceInfo> References,
+    Func<ChannelDefinition, CancellationToken, Task<bool>>? ConfirmChannel = null);
 
 public sealed class CalibrationEngine(
     DeviceManager devices, MeasurementHistory history, IStudioStore store, ILogger<CalibrationEngine> log)
@@ -46,7 +47,7 @@ public sealed class CalibrationEngine(
             var profile = request.Profile with { Steps = request.Profile.Steps.ToArray() };
             await devices.UseAsync(async (equipment, token) =>
             {
-                Validate(profile, equipment);
+                Validate(profile, equipment, request.ConfirmChannel is not null);
                 result = await ExecuteAsync(request with { Profile = profile }, equipment, token).ConfigureAwait(false);
             }, cancellation.Token).ConfigureAwait(false);
             return result!;
@@ -119,6 +120,7 @@ public sealed class CalibrationEngine(
         var adjustments = new List<Adjustment>();
         var coefficients = new Dictionary<string, Coefficient>();
         var skipped = new List<int>();
+        string? confirmedChannel = null;
         var current = 0;
         var outcome = RunOutcome.Passed;
         string? failure = null;
@@ -191,7 +193,9 @@ public sealed class CalibrationEngine(
         }
 
         var result = new RunResult(id, started, DateTimeOffset.Now, profile, identity, references, request.Operator.Trim(),
-            request.Conditions, equipment.Simulated, outcome, points.ToArray(), adjustments.ToArray(), failure,
+            request.ConfirmChannel is null ? request.Conditions :
+                $"Geführte Verifikation · manueller Anschluss · korrigierte Messwerte · keine Justierung. {request.Conditions}",
+            equipment.Simulated, outcome, points.ToArray(), adjustments.ToArray(), failure,
             profile.Steps.Where(step => step.Kind != StepKind.Wait).Select(step => step.ChannelId).Distinct().Select(ChannelCatalog.Get).ToArray(),
             skipped.ToArray());
         await store.SaveRunAsync(result, CancellationToken.None).ConfigureAwait(false);
@@ -232,6 +236,7 @@ public sealed class CalibrationEngine(
                 }
                 catch (PauseStep)
                 {
+                    confirmedChannel = null;
                     await outputs.StopAsync().ConfigureAwait(false);
                     Report(EngineState.Paused, "Pausiert. Prüfstimuli ausgeschaltet. Der Prüfpunkt startet beim Fortsetzen neu.");
                     while (true)
@@ -256,7 +261,23 @@ public sealed class CalibrationEngine(
                 case StepKind.AnalogPoint:
                     if (await equipment.Source.DisableAsync(ct).ConfigureAwait(false) != OutputState.Off)
                         throw new IOException("Ausgang AUS vor Umschaltung nicht bestätigt.");
-                    await equipment.Daq.SetRouteAsync(channel.Id, ct).ConfigureAwait(false);
+                    if (request.ConfirmChannel is null)
+                        await equipment.Daq.SetRouteAsync(channel.Id, ct).ConfigureAwait(false);
+                    else if (confirmedChannel != channel.Id)
+                    {
+                        Report(EngineState.Preparing, $"{channel.Id} · Anschluss bestätigen");
+                        if (!await request.ConfirmChannel(channel, ct).ConfigureAwait(false))
+                        {
+                            Cancel();
+                            ct.ThrowIfCancellationRequested();
+                        }
+                        Checkpoint();
+                        if (await equipment.Source.DisableAsync(ct).ConfigureAwait(false) != OutputState.Off)
+                            throw new IOException("Ausgang AUS nach Anschlusswechsel nicht bestätigt.");
+                        if ((await ReadAsync(channel).ConfigureAwait(false)).Corrected is not double initial || !double.IsFinite(initial))
+                            throw new InvalidDataException($"{channel.Id}: DAQ-Erfassung starten und gültige Werte prüfen.");
+                        confirmedChannel = channel.Id;
+                    }
                     if (profile.Kind == RunKind.Calibration && !coefficients.ContainsKey(channel.Id))
                         coefficients[channel.Id] = await equipment.Daq.ReadCoefficientAsync(channel.Id, ct).ConfigureAwait(false);
                     Checkpoint();
@@ -289,15 +310,16 @@ public sealed class CalibrationEngine(
             Report(EngineState.Acquiring, $"{channel.Id}: Messdaten erfassen ({step.Duration:0.00} s)");
             var measured = new SampleAccumulator();
             var uncorrected = new SampleAccumulator();
+            var hasRaw = true;
             for (var elapsed = 0d; elapsed < step.Duration - 1e-9; elapsed += 0.1)
             {
                 await equipment.DelayAsync(Math.Min(0.1, step.Duration - elapsed), ct).ConfigureAwait(false);
                 var sample = await ReadAsync(channel).ConfigureAwait(false);
                 if (sample.Corrected is not double corrected)
                     throw new InvalidDataException($"{channel.Id}: Kein skalierter Messwert.");
-                var raw = sample.Uncorrected ?? corrected;
+                hasRaw &= sample.Uncorrected.HasValue;
                 var count = Math.Max(1, sample.Count);
-                uncorrected.Add(raw, count, sample.StdDev ?? 0);
+                if (sample.Uncorrected is double raw) uncorrected.Add(raw, count, sample.StdDev ?? 0);
                 var gain = coefficients.GetValueOrDefault(channel.Id)?.Gain ?? 1;
                 measured.Add(corrected, count, (sample.StdDev ?? 0) * gain, sample.Min, sample.Max);
             }
@@ -312,7 +334,7 @@ public sealed class CalibrationEngine(
                 ? CalibrationMath.ExpandedUncertainty(sourceInfo.Uncertainty.Value, stats)
                 : (double?)null;
             return new(channel.Id, channel.Quantity, step.Value, confirmed, independent, reference, stats.Mean,
-                uncorrected.Statistics.Mean, stats.StandardDeviation, checked((int)stats.Count), error,
+                hasRaw ? uncorrected.Statistics.Mean : null, stats.StandardDeviation, checked((int)stats.Count), error,
                 CalibrationMath.PercentOfReading(error, reference), CalibrationMath.PercentOfSpan(error, channel.Span), tolerance,
                 CalibrationMath.IsWithinTolerance(error, tolerance), expanded);
         }
@@ -325,8 +347,9 @@ public sealed class CalibrationEngine(
             {
                 await equipment.DelayAsync(0.1, ct).ConfigureAwait(false);
                 var sample = await ReadAsync(channel).ConfigureAwait(false);
-                if (sample.Uncorrected is null)
-                    throw new InvalidDataException($"{channel.Id}: Unkorrigierte Messwerte fehlen.");
+                var stableValue = request.ConfirmChannel is null ? sample.Uncorrected : sample.Corrected;
+                if (stableValue is not double value || !double.IsFinite(value))
+                    throw new InvalidDataException($"{channel.Id}: Gültige Messwerte für Stabilitätsprüfung fehlen.");
                 recent.Enqueue(sample);
                 if (recent.Count > windowCount)
                     recent.Dequeue();
@@ -335,7 +358,7 @@ public sealed class CalibrationEngine(
 
                 var values = new SampleAccumulator();
                 foreach (var item in recent)
-                    values.Add(item.Uncorrected!.Value, Math.Max(1, item.Count), item.StdDev ?? 0);
+                    values.Add((request.ConfirmChannel is null ? item.Uncorrected : item.Corrected)!.Value, Math.Max(1, item.Count), item.StdDev ?? 0);
                 if (CalibrationMath.IsStable(values.Statistics, step.Stability))
                     return;
             }
@@ -390,8 +413,11 @@ public sealed class CalibrationEngine(
         return result;
     }
 
-    private static void Validate(TestProfile profile, Equipment equipment)
+    private static void Validate(TestProfile profile, Equipment equipment, bool guided)
     {
+        if (guided && (profile.Kind != RunKind.Verification ||
+            profile.Steps.Any(step => step.Kind is not (StepKind.AnalogPoint or StepKind.Wait))))
+            throw new ArgumentException("Geführter Anschluss ist nur für analoge Verifikation zulässig.");
         if (string.IsNullOrWhiteSpace(profile.Name) || profile.Steps.Count is < 1 or > 400 ||
             profile.Steps.All(step => step.Kind == StepKind.Wait))
             throw new ArgumentException("Ein Prüfprofil braucht einen Namen und 1–400 Schritte mit mindestens einem Messpunkt.");
@@ -410,7 +436,7 @@ public sealed class CalibrationEngine(
             switch (step.Kind)
             {
                 case StepKind.AnalogPoint when channel.Group == ChannelGroup.Analog:
-                    equipment.Require(DeviceKind.Daq, DeviceCapability.Route);
+                    if (!guided) equipment.Require(DeviceKind.Daq, DeviceCapability.Route);
                     equipment.Require(DeviceKind.Fnirsi, DeviceCapability.AnalogSource);
                     if (profile.Kind == RunKind.Calibration)
                         equipment.Require(DeviceKind.Daq, DeviceCapability.Coefficients);

@@ -1,4 +1,5 @@
 using Avalonia;
+using DAQ.CalibrationStudio.Simulation;
 using Avalonia.Controls.ApplicationLifetimes;
 using Avalonia.Markup.Xaml;
 using DAQ.CalibrationStudio.App.Services;
@@ -39,7 +40,11 @@ public partial class App : Avalonia.Application
                 if (closing) return;
                 closing = true;
                 await shell.StopAsync();
+                var manager = services.GetRequiredService<DeviceManager>();
+                var files = services.GetRequiredService<DesktopFiles>();
                 await services.DisposeAsync();
+                if (manager.ShutdownWarning is { } warning)
+                    await files.ConfirmAsync("Ausgangszustand unbekannt", warning, "Schließen");
                 closed = true;
                 main.Close();
             };
@@ -49,7 +54,9 @@ public partial class App : Avalonia.Application
     }
 
     public static ServiceProvider CreateServices(StudioPaths paths) =>
-        CreateServices(paths, () => new Equipment(false, [new UsbDaqDevice(), .. HardwareInstruments.Create()]));
+        CreateServices(paths, () => paths.Simulation
+            ? new SimulatedDesk(Path.Combine(paths.Root, "simulation-coefficients.json")).Equipment
+            : new Equipment(false, [new UsbDaqDevice(), .. HardwareInstruments.Create()]));
 
     internal static ServiceProvider CreateServices(StudioPaths paths, Func<Equipment> createEquipment)
     {

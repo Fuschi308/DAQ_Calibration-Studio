@@ -33,3 +33,11 @@ Jeder Bericht nennt den Simulationsstatus, dokumentiert Referenzgeräte und zeig
 ## Überprüfung
 
 Die Integrationstests prüfen Wiederöffnung der Datenbank, Profilversionen, Append-only-Regeln, Freigabe- und Einstellungsdaten, Filter, PDF-Erzeugung und Seitenumbruch sowie CSV-Inhalte und Simulationskennzeichnung.
+
+## Messfenster, Zähler und Unterbrechungen
+
+**Anzeige anhalten** friert das Fenster samt Kanalauswahl für den CSV-Export ein. Die fortlaufende Aufnahme läuft unabhängig davon. Bei Trennung, Abfragefehler, Moduswechsel, erkanntem Sequenzsprung oder Zeitrücksprung endet die Aufnahme. Nach dem Wiederverbinden ist eine neue Datei zu starten. USB-Sequenz und Zeitstempel werden vom Host vergeben. Unbemerkte Verluste innerhalb der Firmware lassen sich daraus nicht ausschließen.
+
+ENC1 und HSC4–HSC6 liefern über USB Zählerstände. Die CSV-Spalte Rohwert enthält auch große Zählerstände exakt als Dezimalzahl. In der DAQ-Kanalansicht steht eine geschätzte Zählrate aus dem Host-Zeitfenster. Sie ist für Diagnosezwecke gedacht und wird nicht als verifizierte Frequenz verwendet. Eine Abwärtsbewegung des Encoders kann eine negative Rate liefern. Bei einem Rücksprung der HSC-Zähler oder zu großen Zeitlücken wird keine Rate angegeben.
+
+PT100 und PT1000 verwenden getrennte Grenzwerte je Kanal. Die Anzeige folgt der von der DAQ zurückgelesenen Konfiguration. Noch nicht angewendete Eingaben ändern die Anzeige nicht.

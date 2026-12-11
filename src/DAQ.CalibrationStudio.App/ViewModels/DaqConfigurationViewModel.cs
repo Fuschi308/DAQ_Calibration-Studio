@@ -83,6 +83,7 @@ public sealed partial class DaqConfigurationViewModel : ObservableObject
         {
             equipment.Require(DeviceKind.Daq, DeviceCapability.DaqConfiguration);
             snapshot = await action((UsbDaqDevice)equipment.Daq, token);
+            session.SetRtd(snapshot.RtdOhms);
             for (int i = 0; i < DigitalInputs.Count; i++) DigitalInputs[i].Value = snapshot.DebounceMs[i];
             for (int i = 0; i < RtdInputs.Count; i++) RtdInputs[i].Value = snapshot.RtdOhms[i];
             RefreshAvailability();

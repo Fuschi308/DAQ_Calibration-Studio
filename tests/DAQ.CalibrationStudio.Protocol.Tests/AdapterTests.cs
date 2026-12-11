@@ -12,6 +12,20 @@ namespace DAQ.CalibrationStudio.Protocol.Tests;
 public sealed class AdapterTests
 {
     [Fact]
+    public async Task ChangedDraftCannotBeStoredAfterOperatorConfirmation()
+    {
+        var transport = new ScriptedService(
+            ("*IDN?", "OK model=DAQ hw=B serial=LABTEST fw=0.1.0 proto=1 cal=1"),
+            ("CAL?", "OK active=1 ready=0x3F gen=9 edited=0x01 first=0x00 state=IDLE"));
+        await using var device = new UsbDaqDevice(_ => transport);
+        var ct = CancellationToken.None;
+        await device.ConnectAsync("synthetic", ct);
+        var expected = new UsbDaqCalibrationStatus(true, 63, 8, 1, 0, "IDLE");
+        await Assert.ThrowsAsync<InvalidOperationException>(() => device.StoreCalibrationAsync(ct, expected));
+        Assert.Equal(0, transport.Remaining);
+    }
+
+    [Fact]
     public async Task FnirsiVerifiedFirmwareChangesModeBeforeEnablingAndDisablesOnDisconnect()
     {
         var transport = new SimulatedByteTransport { FirmwareRaw = 0x0030, OutputModeRaw = 0x0202 };
@@ -138,6 +152,9 @@ public sealed class AdapterTests
         Assert.Null(channels["ENC1"].Corrected);
         Assert.Equal(4_294_967_296UL, device.LastCounters!.Hsc5);
         Assert.Null(channels["HSC5"].Raw);
+        Assert.Equal(4294967296m, channels["HSC5"].Counter);
+        Assert.Null(channels["HSC5"].Corrected);
+        Assert.Equal("HSC5", ChannelCatalog.Get("HSC5").Id);
         Assert.Equal(0, transport.Remaining);
     }
 

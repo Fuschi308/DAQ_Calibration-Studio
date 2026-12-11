@@ -243,13 +243,14 @@ public sealed class UsbDaqDevice : IDaqAcquisitionControl
             fields.UInt64("received"), fields.UInt64("produced"));
         LastCounters = counters;
         AddCounterSample(samples, "ENC1", counters.Initialized ? counters.Encoder : null);
-        AddCounterSample(samples, "HSC4", counters.Initialized && counters.Hsc4 <= int.MaxValue ? (int)counters.Hsc4 : null);
-        AddCounterSample(samples, "HSC5", counters.Initialized && counters.Hsc5 <= int.MaxValue ? (int)counters.Hsc5 : null);
-        AddCounterSample(samples, "HSC6", counters.Initialized && counters.Hsc6 <= int.MaxValue ? (int)counters.Hsc6 : null);
+        AddCounterSample(samples, "HSC4", counters.Initialized ? counters.Hsc4 : null);
+        AddCounterSample(samples, "HSC5", counters.Initialized ? counters.Hsc5 : null);
+        AddCounterSample(samples, "HSC6", counters.Initialized ? counters.Hsc6 : null);
     }
 
-    private static void AddCounterSample(List<ChannelSample> samples, string channel, int? count) =>
-        samples.Add(new ChannelSample(channel, count, null, null, null, null, null, Count: count.HasValue ? 1 : 0));
+    private static void AddCounterSample(List<ChannelSample> samples, string channel, decimal? count) =>
+        samples.Add(new ChannelSample(channel, count is >= int.MinValue and <= int.MaxValue ? (int)count : null,
+            null, null, null, null, null, Count: count.HasValue ? 1 : 0, Counter: count));
 
     private static T[] ReadList<T>(ProtocolFields fields, string key, int length, Func<string, T> parse)
     {
@@ -422,9 +423,11 @@ public sealed class UsbDaqDevice : IDaqAcquisitionControl
         return after;
     }, ct);
 
-    public Task<UsbDaqCalibrationStatus> StoreCalibrationAsync(CancellationToken ct) => RunAsync(() =>
+    public Task<UsbDaqCalibrationStatus> StoreCalibrationAsync(CancellationToken ct, UsbDaqCalibrationStatus? expected = null) => RunAsync(() =>
     {
         var before = ReadCalibrationCore(ct);
+        if (expected is not null && before != expected)
+            throw new InvalidOperationException("Kalibrierentwurf seit der Freigabe geändert. Status erneut prüfen.");
         if (!before.CanStore)
             throw new InvalidOperationException("Zum Speichern müssen alle sechs Kanäle bereit und die geänderten Punkte vollständig sein.");
         try

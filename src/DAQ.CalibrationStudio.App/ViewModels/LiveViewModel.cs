@@ -19,6 +19,12 @@ public sealed partial class LiveViewModel : ObservableObject
 {
     private readonly StudioSession session;
     private readonly Dictionary<Quantity, PlotPanel> plotByQuantity = [];
+    private MeasurementTick[] displayed = [];
+    private HashSet<string> displayedIds = [];
+    internal (MeasurementTick[] Frames, HashSet<string> Ids) ExportSnapshot() =>
+        IsHeld ? (displayed, displayedIds) : (CaptureWindow(), SelectedIds());
+
+    private HashSet<string> SelectedIds() => Channels.Where(row => row.IsChecked).Select(row => row.Id).ToHashSet();
     private long lastSequence = -1;
     private DateTimeOffset clearTime = DateTimeOffset.MinValue;
 
@@ -34,6 +40,11 @@ public sealed partial class LiveViewModel : ObservableObject
         this.session = session;
         Channels = ChannelCatalog.All.Select((definition, index) => new ChannelRow(definition, index % 8)
             { IsChecked = index is 0 or 3 or 6 }).ToArray();
+        session.RtdChanged += () =>
+        {
+            foreach (var row in Channels) row.RefreshDefinition(session);
+            lastSequence = -1;
+        };
         foreach (var channel in Channels)
             channel.PropertyChanged += (_, args) =>
             {
@@ -54,7 +65,8 @@ public sealed partial class LiveViewModel : ObservableObject
         if (lastSequence == seq) return;
         lastSequence = seq;
         var selected = Channels.Where(row => row.IsChecked).ToArray();
-        var frames = CaptureWindow();
+        var frames = displayed = CaptureWindow();
+        displayedIds = SelectedIds();
         foreach (var row in Channels)
         {
             var sample = latest?.Frame.Samples.FirstOrDefault(item => item.ChannelId == row.Id);
@@ -80,6 +92,8 @@ public sealed partial class LiveViewModel : ObservableObject
         LiveStats Stats(ChannelRow row)
         {
             var samples = frames.SelectMany(tick => tick.Frame.Samples).Where(sample => sample.ChannelId == row.Id && sample.Corrected.HasValue).ToArray();
+            if (latest?.Frame.Samples.FirstOrDefault(sample => sample.ChannelId == row.Id)?.Counter is decimal counter)
+                return new(row.Id, counter.ToString(Presentation.German), "—", "—", "—", "—", "—", "—", "Impulse");
             if (samples.Length == 0)
                 return new(row.Id, "—", "—", "—", "—", "—", "—", "—", row.Definition.Unit);
             var values = new SampleAccumulator();
@@ -97,6 +111,7 @@ public sealed partial class LiveViewModel : ObservableObject
     [RelayCommand]
     private void Hold()
     {
+        if (!IsHeld) Tick();
         IsHeld = !IsHeld;
         if (!IsHeld) Tick();
     }
@@ -106,6 +121,7 @@ public sealed partial class LiveViewModel : ObservableObject
     {
         clearTime = session.Measurements.Latest?.Frame.Time.AddTicks(1) ?? DateTimeOffset.MinValue;
         lastSequence = -1;
+        displayed = [];
         Plots = [];
         Statistics = [];
         if (!IsHeld) Tick();
@@ -122,7 +138,7 @@ public sealed partial class LiveViewModel : ObservableObject
         }
         await session.Recording.StopAsync();
         var state = session.Devices.Active;
-        if (!state.Daq.Status.Connected)
+        if (!state.Daq.Status.Connected || !state.Daq.Status.Has(DeviceCapability.Measurements))
             throw new InvalidOperationException("Verbinden Sie die DAQ für die Aufzeichnung.");
         var path = Path.Combine(session.Paths.Recordings, $"{(state.Simulated ? "simulation" : "daq")}-{DateTime.Now:yyyyMMdd-HHmmss}-{Guid.NewGuid():N}.csv");
         session.Recording.Start(path, state.Simulated);
@@ -133,11 +149,10 @@ public sealed partial class LiveViewModel : ObservableObject
     [RelayCommand]
     private Task ExportAsync() => session.PerformAsync(async () =>
     {
-        var captured = CaptureWindow();
+        var (captured, ids) = ExportSnapshot();
         if (captured.Length == 0) throw new InvalidOperationException("Im gewählten Fenster sind keine Messdaten verfügbar.");
         var path = await session.Files.SaveAsync("Messdatenfenster exportieren", $"daq-messdaten-{DateTime.Now:yyyyMMdd-HHmmss}", "csv");
         if (path is null) return;
-        var ids = Channels.Where(row => row.IsChecked).Select(row => row.Id).ToHashSet();
         if (ids.Count == 0)
             throw new InvalidOperationException("Wählen Sie mindestens einen Messkanal für den Export.");
         var temp = $"{path}.{Guid.NewGuid():N}.tmp";

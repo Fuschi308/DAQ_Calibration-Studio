@@ -22,6 +22,10 @@ public sealed partial class DevicesViewModel : ObservableObject
     {
         this.session = session;
         Daq = new(this, session);
+        session.RtdChanged += () =>
+        {
+            foreach (var row in Daq.Channels) row.RefreshDefinition(session);
+        };
         Fnirsi = new(this, session);
         Owon = new(this, session);
         Scope = new(this, session);
@@ -121,10 +125,20 @@ public sealed partial class DevicesViewModel : ObservableObject
         return PerformAsync(async (equipment, token) =>
         {
             var device = equipment[kind];
+            if (kind == DeviceKind.Daq)
+            {
+                session.Measurements.Clear();
+                Daq.ResetDraft();
+                session.SetRtd(null);
+            }
             if (device.Status.Connected)
                 await device.DisconnectAsync(token);
             else
+            {
                 await device.ConnectAsync(address, token);
+                if (device is UsbDaqDevice usb && device.Status.Has(DeviceCapability.DaqConfiguration))
+                    session.SetRtd((await usb.ReadConfigurationAsync(token)).RtdOhms);
+            }
             session.LogDevice(device.Status.Name, device.Status.Connected ? "Verbunden." : "Getrennt.");
             details = [];
         });
@@ -165,6 +179,33 @@ public sealed partial class DevicesViewModel : ObservableObject
         };
         if (kind == CurrentDevice) details = result;
     }, "Geräteantwort empfangen.");
+
+    [ObservableProperty] private string checkResult = "";
+
+    [RelayCommand]
+    private Task CheckDevicesAsync() => PerformAsync(async (equipment, token) =>
+    {
+        var lines = new List<string>();
+        foreach (var device in equipment.Sessions)
+        {
+            var name = device.Status.Name;
+            if (!device.Status.Connected)
+            {
+                lines.Add($"{name} · getrennt");
+                continue;
+            }
+            try
+            {
+                var id = await device.IdentifyAsync(token);
+                lines.Add($"{name} · Antwort von {id.Model} {id.Serial} {id.Firmware}");
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                lines.Add($"{name} · Fehler · {ex.Message}");
+            }
+        }
+        CheckResult = $"Verbindungstest {DateTime.Now:HH:mm:ss} · nur Identifikation\n" + string.Join("\n", lines);
+    });
 
     private static Fact[] SourceDiagnostics((ushort OutputSwitchRegister, float MeasuredInput) values) =>
     [

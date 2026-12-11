@@ -9,7 +9,8 @@ public sealed class EncoderSimulationTests
     [Fact]
     public async Task DynamicEncoderPairUsesOneSimulationTimestampAsSpeedChanges()
     {
-        var desk = new SimulatedDesk();
+        double now = 0;
+        var desk = new SimulatedDesk(elapsedSeconds: () => now);
         desk.Speed = 10;
         await desk.Generator.ConnectAsync("Simulation", default);
         await desk.Daq.ConnectAsync("Simulation", default);
@@ -22,7 +23,10 @@ public sealed class EncoderSimulationTests
             Assert.True(initial.A.Enabled && initial.B.Enabled);
             Assert.Equal(90, initial.B.Phase - initial.A.Phase);
 
-            await Task.Delay(40);
+            now += 0.04;
+            desk.Speed = 2;
+            now += 0.05;
+            Assert.Equal(0.5, desk.Seconds, 8);
             var moving = desk.Generator.CurrentPair();
             Assert.Equal(moving.A.Frequency, moving.B.Frequency);
             Assert.True(moving.A.Frequency > initial.A.Frequency + 5,

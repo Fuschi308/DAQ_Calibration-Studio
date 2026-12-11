@@ -47,6 +47,9 @@ public sealed class StudioSession(DeviceManager devices, CalibrationEngine engin
         await PerformAsync(async () =>
         {
             Settings = await Store.LoadSettingsAsync(lifetime.Token);
+            if (Devices.Active.Simulated)
+                foreach (var device in Devices.Active.Sessions.Where(device => !device.Status.Connected))
+                    await device.ConnectAsync("Simulation", lifetime.Token);
             ApplyTheme(Settings.LightTheme);
             SettingsChanged?.Invoke();
             await ReloadProfilesAsync();
@@ -75,6 +78,32 @@ public sealed class StudioSession(DeviceManager devices, CalibrationEngine engin
         await Recording.DisposeAsync();
     }
 
+    public bool Guided => !Devices.Active.Simulated && Devices.Active.Daq is DAQ.CalibrationStudio.Daq.UsbDaqDevice;
+
+    public string? StartBlock(IEnumerable<StepKind> kinds)
+    {
+        var eq = Devices.Active;
+        var steps = kinds.ToHashSet();
+        if (Busy) return "Geräte belegt.";
+        if (!steps.Any(kind => kind != StepKind.Wait)) return "Mindestens einen Messpunkt wählen.";
+        if (steps.Contains(StepKind.FrequencyPoint) && !eq.Simulated)
+            return "Synchroner A/B-Test nur in der Simulation verfügbar.";
+        if (!eq.Daq.Status.Connected) return "DAQ unter Geräte verbinden.";
+        if (!eq.Daq.Status.Has(DeviceCapability.Measurements)) return "DAQ-Firmware liefert keine Messwerte.";
+        if (steps.Contains(StepKind.DigitalPoint) && !eq.Daq.Status.Has(DeviceCapability.DigitalOutput))
+            return "Die DAQ unterstützt keine digitalen Ausgangsbefehle.";
+        if (steps.Contains(StepKind.FrequencyPoint) &&
+            (!eq.Generator.Status.Connected || !eq.Generator.Status.Has(DeviceCapability.Quadrature)))
+            return "Generator mit Quadraturfunktion verbinden.";
+        if (steps.Contains(StepKind.AnalogPoint))
+        {
+            if (!eq.Source.Status.Connected) return "FNIRSI verbinden.";
+            if (!eq.Source.Status.Has(DeviceCapability.AnalogSource)) return "FNIRSI-Firmware unterstützt keine Ausgangssteuerung.";
+            if (Guided && steps.Contains(StepKind.DigitalPoint)) return "Nur analoge Prüfpunkte auswählen.";
+        }
+        return null;
+    }
+
     public async Task RunAsync(TestProfile profile)
     {
         if (running is not null)
@@ -82,7 +111,17 @@ public sealed class StudioSession(DeviceManager devices, CalibrationEngine engin
             Say("Ein Prüfablauf läuft bereits.");
             return;
         }
-        var request = new RunRequest(profile, Settings.Operator, Settings.Conditions, Settings.References ?? []);
+        bool guided = Guided && profile.Steps.Any(step => step.Kind == StepKind.AnalogPoint);
+        if (guided)
+        {
+            profile = profile with
+            {
+                Id = Guid.NewGuid(), Version = 1, SnapshotOnly = true, Kind = RunKind.Verification,
+                Method = FitMethod.SinglePoint, Name = $"Geführte Verifikation · {profile.Name}"
+            };
+        }
+        var request = new RunRequest(profile, Settings.Operator, Settings.Conditions, Settings.References ?? [],
+            guided ? Files.ConfirmChannelAsync : null);
         ActiveRunProfile = profile;
         running = Engine.RunAsync(request, lifetime.Token);
         try
@@ -120,8 +159,22 @@ public sealed class StudioSession(DeviceManager devices, CalibrationEngine engin
         SettingsChanged?.Invoke();
     }
 
+    private IReadOnlyList<int>? rtd;
+    internal event Action? RtdChanged;
+    internal ChannelDefinition Resolve(ChannelDefinition channel) => ChannelCatalog.WithRtd(ChannelCatalog.Get(channel.Id), rtd);
+    internal void SetRtd(IReadOnlyList<int>? values)
+    {
+        if (rtd is null && values is null || rtd is not null && values is not null && rtd.SequenceEqual(values)) return;
+        rtd = values?.ToArray();
+        RtdChanged?.Invoke();
+    }
+
+    internal static string LimitKey(ChannelDefinition channel) =>
+        channel.Group == ChannelGroup.Rtd && channel.Maximum != ChannelCatalog.Get(channel.Id).Maximum
+            ? $"{channel.Id}-{channel.Range.Split(' ')[0]}" : channel.Id;
+
     public double Tolerance(ChannelDefinition channel) =>
-        Settings.Tolerances?.GetValueOrDefault(channel.Id, channel.Tolerance) ?? channel.Tolerance;
+        Settings.Tolerances?.GetValueOrDefault(LimitKey(channel), channel.Tolerance) ?? channel.Tolerance;
 
     public void OpenReport(RunResult? result) => ReportRequested?.Invoke(result);
 

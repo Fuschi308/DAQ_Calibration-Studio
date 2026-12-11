@@ -66,6 +66,13 @@ public sealed partial class OverviewViewModel : ObservableObject
         session.ProfilesChanged += UpdateProfiles;
         session.RunCompleted += _ => InvalidateMeasurements();
         session.SettingsChanged += InvalidateMeasurements;
+        session.RtdChanged += () =>
+        {
+            foreach (var row in channels) row.RefreshDefinition(session);
+            if (SelectedChannel?.Definition.Group == ChannelGroup.Rtd) Tolerance = session.Tolerance(SelectedChannel.Definition);
+            InvalidateMeasurements();
+            RaiseChannel();
+        };
         UpdateProfiles();
     }
 
@@ -87,9 +94,11 @@ public sealed partial class OverviewViewModel : ObservableObject
     public string ErrorText => SelectedChannel?.Error ?? "—";
     public string StabilityText => SelectedChannel?.Stability ?? "—";
     public string ReferenceName => session.Devices.Active.Source.Status.Name;
+    [ObservableProperty] private string startHint = "";
+    public string StartLabel => session.Guided ? "Geführt verifizieren" : "Kalibrierung starten";
     public string ReferenceNotice => session.Devices.Active.Simulated
         ? "Simulation. Der bestätigte Sollwert dient als Vergleichswert. Eine unabhängig gemessene Referenz und rückführbare Unsicherheit fehlen."
-        : "Automatische analoge Kalibrierung benötigt einen sicheren Ausgangsschaltpfad und einen bestätigten Prüfadapter.";
+        : "DAQ-Erfassung starten. Anschluss je Kanal bestätigen. Vergleich mit dem FNIRSI-Sollwert, keine Justierung.";
     public string ChannelCountText => $"{channels.Count(row => row.IsChecked)} ausgewählt";
     public bool RunDetailsVisible => priorProgress is { State: not EngineState.Idle };
 
@@ -308,8 +317,13 @@ public sealed partial class OverviewViewModel : ObservableObject
     private void UpdateCommandState()
     {
         var equipment = session.Devices.Active;
-        CanStart = !session.Busy && equipment.Daq.Status.Connected && equipment.Daq.Status.Has(DeviceCapability.Route) &&
-            equipment.Source.Status.Connected && equipment.Source.Status.Has(DeviceCapability.AnalogSource);
+        var profile = session.Profiles.FirstOrDefault(item => item.Name == SelectedProfile);
+        var reason = session.StartBlock(profile?.Steps.Select(step => step.Kind) ?? [StepKind.AnalogPoint]);
+        if (profile is null && !channels.Any(row => row.IsChecked)) reason = "Analogeingang auswählen.";
+        if (profile is null && channels.Any(row => row.IsChecked && row.Definition.Group != ChannelGroup.Analog))
+            reason = "Nur Analogeingänge auswählen.";
+        StartHint = reason ?? "";
+        CanStart = reason is null;
         CanCancel = session.Engine.IsRunning;
         CanResume = CanCancel && session.Engine.Progress.State == EngineState.Paused;
         CanPause = CanCancel && session.Engine.Progress.State is EngineState.ConfiguringInstrument or EngineState.Settling or EngineState.Acquiring;

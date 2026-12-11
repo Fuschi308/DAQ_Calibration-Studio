@@ -139,8 +139,9 @@ public sealed partial class HistoryViewModel : ObservableObject
             new("Hardware / Firmware", $"{run.Daq.Revision ?? "—"} / {run.Daq.Firmware ?? "—"}"),
             new("Prüfprofil", $"{item.Profile} · Revision {run.Profile.Version}"),
             new("Datum · Prüfer", $"{item.Date} · {item.Tester}"),
-            new("Ergebnis", $"{item.Result} · {item.Passed} bestanden · {item.Failed} außerhalb Toleranz", item.Tone),
+            new("Ergebnis", run.FirmwarePoints is not null ? "Freigegeben · Speicherstatus siehe Schreibprotokoll" : $"{item.Result} · {item.Passed} bestanden · {item.Failed} außerhalb Toleranz", item.Tone),
             new("Prüfbedingungen", string.IsNullOrWhiteSpace(run.Conditions) ? "—" : run.Conditions),
+            .. (run.FirmwarePoints ?? []).Select(point => new Fact("Firmware-Aufnahme", point.Summary)),
             .. run.References.Select(reference => new Fact("Referenz", string.Join(" · ",
                 new[] { reference.Model, reference.Serial, reference.Accuracy, reference.Certificate }.OfType<string>()))),
             .. run.Error is null ? Array.Empty<Fact>() : [new Fact("Hinweis", run.Error, item.Tone)]

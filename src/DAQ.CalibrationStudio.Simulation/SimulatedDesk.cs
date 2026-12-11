@@ -6,15 +6,18 @@ namespace DAQ.CalibrationStudio.Simulation;
 
 public sealed class SimulatedDesk
 {
-    private readonly Stopwatch wall = Stopwatch.StartNew();
+    private readonly Func<double> seconds;
     private readonly DateTimeOffset origin = DateTimeOffset.UtcNow;
     private readonly Lock clockLock = new();
     private double time;
     private double lastWall;
     private int speed = 1;
 
-    public SimulatedDesk(string? coefficientPath = null)
+    public SimulatedDesk(string? coefficientPath = null, Func<double>? elapsedSeconds = null)
     {
+        var wall = Stopwatch.StartNew();
+        seconds = elapsedSeconds ?? (() => wall.Elapsed.TotalSeconds);
+        lastWall = seconds();
         Source = new SimulatedSource(this);
         Generator = new SimulatedGenerator(this);
         Daq = new SimulatedDaq(this, coefficientPath);
@@ -62,7 +65,7 @@ public sealed class SimulatedDesk
 
     private void AdvanceClock()
     {
-        var now = wall.Elapsed.TotalSeconds;
+        var now = seconds();
         time += (now - lastWall) * speed;
         lastWall = now;
     }

@@ -38,6 +38,7 @@ public static class Presentation
 
     public static (string Label, string Tone) Outcome(RunOutcome outcome) => outcome switch
     {
+        RunOutcome.Released => ("Freigegeben", "accent"),
         RunOutcome.Passed => ("Bestanden", "ok"),
         RunOutcome.Failed => ("Nicht bestanden", "warn"),
         RunOutcome.Aborted => ("Abgebrochen", "warn"),
@@ -72,7 +73,7 @@ public static class Presentation
         FitMethod.SinglePoint => "Einpunktprüfung",
         FitMethod.OffsetOnly => "Nur Offset",
         FitMethod.TwoPoint => "Zweipunkt",
-        _ => "Mehrpunkt (lineare Regression)"
+        _ => "Mehrpunkt"
     };
 
     public static string StepLabel(TestStep step)
@@ -122,7 +123,13 @@ public static class Presentation
 
 public partial class ChannelRow(ChannelDefinition channel, int color) : ObservableObject
 {
-    public ChannelDefinition Definition { get; } = channel;
+    public ChannelDefinition Definition { get; private set; } = channel;
+    internal void RefreshDefinition(StudioSession session)
+    {
+        Definition = session.Resolve(Definition);
+        OnPropertyChanged(nameof(Definition));
+        OnPropertyChanged(nameof(Range));
+    }
     public string Id => Definition.Id;
     public string Name => Definition.Name;
     public string Type => ChannelCatalog.Name(Definition.Quantity);
@@ -147,7 +154,8 @@ public partial class ChannelRow(ChannelDefinition channel, int color) : Observab
         var measuredValue = average ?? sample?.Corrected;
         var reference = sample?.Setpoint;
         Requested = Presentation.Value(reference, Definition, "0.000");
-        Measured = Presentation.Value(measuredValue, Definition);
+        Measured = measuredValue is null && sample?.Counter is decimal count
+            ? $"{count:0} Imp." : Presentation.Value(measuredValue, Definition);
         Stability = Presentation.Value(stdDev, Definition, "0.000000");
         var errorValue = measuredValue - reference;
         Error = Definition.Quantity == Quantity.Digital ? "—" : Presentation.Value(errorValue, Definition, "+0.0000;-0.0000;0.0000");

@@ -8,7 +8,20 @@ Voraussetzung für den bereitgestellten Windows-x64-Build ist Windows 10 (22H2) 
 
 Die Anwendung startet im Hardwarebetrieb. Unter **Geräte** das passende Gerät auswählen, **Gerät suchen** und mit der bestätigten Schnittstelle **Verbinden**. Das Öffnen der Verbindung liest die Gerätekennung.
 
-Automatische Prüfläufe benötigen eine angeschlossene DAQ und einen Prüfsignalgeber mit den zum Profil passenden Funktionen. Mit der geprüften FNIRSI-Firmware `0x0030` kann Studio Spannung und Aktivstrom einstellen, den Ausgang schalten und die Gerätewerte rücklesen.
+## Betrieb ohne Messgeräte
+
+Unter **Einstellungen → Allgemein → Simulation in eigenem Fenster starten** öffnet sich ein zweiter Prozess mit vier virtuellen Geräten. Er verwendet den Unterordner `Simulation` des Datenordners. Das Hardwarefenster bleibt davon unabhängig. Die Statusleiste und die Berichte kennzeichnen die Simulation. Alternativ direkt starten mit `DAQ.CalibrationStudio.App.exe --simulation --data-dir "C:\Temp\Studio-Simulation"`.
+
+## Geführte analoge Verifikation
+
+**Vor der ersten Verwendung am Prüfstand ist die Hardwareabnahme erforderlich.** Die Software wurde mit synthetischen USB-Antworten getestet. Sie vergleicht korrigierte DAQ-Snapshots mit dem rückgelesenen Sollwert des FNIRSI SG-004A (unterstützte Firmware `0x0030`). Das ist keine unabhängige Referenzmessung.
+
+1. Unter **Geräte** DAQ und FNIRSI verbinden, mit **Alle Verbindungen prüfen** die Identifikationsantworten prüfen und die DAQ-Erfassung starten. Der Verbindungstest ändert keine Sollwerte und ersetzt keine elektrische Prüfung.
+2. Unter **Übersicht** analoge Kanäle und Punkte wählen oder unter **Prüfabläufe** ein gespeichertes Analogprofil öffnen. Die Startseite nennt fehlende Voraussetzungen.
+3. **Geführt verifizieren** starten. Beim Kanalwechsel fordert Studio nach bestätigtem AUS zum Prüfen des Anschlusses auf. Erst nach Bestätigung folgen die Messpunkte für diesen Kanal. Abbrechen beendet den Lauf. Eine unterbrochene Prüfung bleibt in der Historie sichtbar.
+4. Unter **Berichte** die Verifikation prüfen und als CSV oder PDF exportieren. Auch bei einem Kalibrierprofil erfolgt über USB ausschließlich eine Verifikation. Das ursprüngliche Profil bleibt unverändert. Studio berechnet oder schreibt dabei keine Justierkoeffizienten.
+
+Die manuelle Zweipunktjustierung der Firmware bleibt ein eigener Vorgang unter **Geräte → DAQ**. Vor dem EEPROM-Schreiben müssen Prüfer-Kennung und Freigabe vorliegen. Die Historie zeigt die in der Sitzung aufgenommenen Referenzpunkte, die Freigabe und separat die von der DAQ bestätigte Generation. Fehlt die Bestätigung, ist der Speicherzustand ungeklärt. Eine anschließende Verifikation ist ein eigener Prüflauf.
 
 ## Geräte
 
@@ -44,7 +57,7 @@ Standarddatenordner `%LOCALAPPDATA%\DAQ Calibration Studio`. Mit `--data-dir "C:
 | `src/DAQ.CalibrationStudio.Domain` | Kanalkatalog, Prüfprofile, Korrekturen, Berechnungen und Messdaten |
 | `src/DAQ.CalibrationStudio.Application` | Geräteschnittstellen, Messdatenpuffer, Laufsteuerung und Freigabe |
 | `src/DAQ.CalibrationStudio.Instruments`, `src/DAQ.CalibrationStudio.Daq` | Reale Gerätetreiber, Firmware- und USB-Anbindung |
-| `src/DAQ.CalibrationStudio.Simulation` | Prüfstand für automatisierte Tests |
+| `src/DAQ.CalibrationStudio.Simulation` | Virtueller Prüfstand für Simulation und automatisierte Tests |
 | `src/DAQ.CalibrationStudio.Infrastructure` | SQLite, versionierte Datenhaltung, CSV und PDF |
 | `tests` | Rechen-, Ablauf-, Persistenz-, Treiber- und UI-Tests |
 

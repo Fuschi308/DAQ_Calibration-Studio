@@ -34,6 +34,7 @@ public sealed partial class ShellViewModel : ObservableObject
     private readonly HistoryViewModel history;
     private readonly DispatcherTimer timer;
     private DateTimeOffset noticeUntil;
+    private string? recordingWarning;
     private int logRevision = -1;
     private bool initialized;
 
@@ -102,6 +103,7 @@ public sealed partial class ShellViewModel : ObservableObject
 
     public IReadOnlyList<NavItem> Navigation { get; }
     public IReadOnlyList<DeviceTile> Devices { get; }
+    public string Mode => session.Devices.Active.Simulated ? "SIMULATION" : "Hardware";
     public string Version { get; } = typeof(ShellViewModel).Assembly.GetName().Version?.ToString(3) ?? "";
     public string[] LogFilters { get; } = ["Alle", "Info", "Warnung", "Fehler"];
 
@@ -151,6 +153,11 @@ public sealed partial class ShellViewModel : ObservableObject
             return;
         }
         Activate(overview);
+        if (overview.CanApprove)
+        {
+            overview.ApproveCommand.Execute(null);
+            return;
+        }
         if (overview.StartCommand.CanExecute(null))
             await overview.StartCommand.ExecuteAsync(null);
         Refresh();
@@ -207,6 +214,7 @@ public sealed partial class ShellViewModel : ObservableObject
             device.StateTone = tone;
             device.IsSelected = Page == devicePage && devicePage.CurrentDevice == device.Kind;
         }
+        if (!eq.Daq.Status.Connected) session.SetRtd(null);
         var identity = eq.Daq.Status.Identity;
         StatusIdentity = identity is null ? "DAQ getrennt" : string.Join(" · ",
             new[] { identity.Model, identity.Revision is null ? null : $"Rev. {identity.Revision}", identity.Serial,
@@ -227,8 +235,13 @@ public sealed partial class ShellViewModel : ObservableObject
         overview.Tick(Page == overview);
         TopActionText = session.Engine.IsRunning
             ? state == EngineState.Paused ? "Fortsetzen" : "Pause"
-            : overview.CanApprove ? "Ergebnis übernehmen" : "Kalibrierung starten";
+            : overview.CanApprove ? "Ergebnis übernehmen" : overview.StartLabel;
         CanTopAction = overview.CanStart || overview.CanApprove || overview.CanPause || overview.CanResume;
+        if (recordingWarning != session.Recording.Interruption)
+        {
+            recordingWarning = session.Recording.Interruption;
+            if (recordingWarning is not null) DisplayNotice(recordingWarning);
+        }
         HasNotice = DateTimeOffset.Now < noticeUntil;
         if (ShowLog) RefreshLogs();
         profiles.Tick();

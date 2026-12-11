@@ -29,6 +29,10 @@
             <Button Grid.Column="4" Content="Gerät suchen" Command="{Binding DiscoverCommand}" />
           </Grid>
         </Border>
+        <WrapPanel ItemSpacing="10">
+          <Button Content="Alle Verbindungen prüfen" Command="{Binding CheckDevicesCommand}" />
+          <TextBlock Text="{Binding CheckResult}" TextWrapping="Wrap" />
+        </WrapPanel>
         <v:DaqView DataContext="{Binding Daq}" IsVisible="{Binding DataContext.ShowDaq, RelativeSource={RelativeSource AncestorType={x:Type v:DevicesView}}}" />
         <v:FnirsiView DataContext="{Binding Fnirsi}" IsVisible="{Binding DataContext.ShowFnirsi, RelativeSource={RelativeSource AncestorType={x:Type v:DevicesView}}}" />
         <v:OwonView DataContext="{Binding Owon}" IsVisible="{Binding DataContext.ShowOwon, RelativeSource={RelativeSource AncestorType={x:Type v:DevicesView}}}" />

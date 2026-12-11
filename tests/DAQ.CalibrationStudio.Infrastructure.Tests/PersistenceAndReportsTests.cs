@@ -13,6 +13,29 @@ public sealed class PersistenceAndReportsTests : IDisposable
     private readonly string _directory = Path.Combine(Path.GetTempPath(), "daq-studio-tests", Guid.NewGuid().ToString("N"));
 
     [Fact]
+    public async Task FirmwareRecordKeepsReferenceAndGenerationSeparateFromVerification()
+    {
+        var ct = CancellationToken.None;
+        var store = new SqliteStudioStore(Path.Combine(_directory, "history.db"));
+        var run = CreateRun() with
+        {
+            Outcome = RunOutcome.Released, Points = [], Adjustments = [],
+            FirmwarePoints = [new FirmwarePoint("AI-I2", 1, 4.125m, 256, -1.234, 8)]
+        };
+        await store.SaveRunAsync(run, ct);
+        var saved = Assert.Single(await store.ListRunsAsync(ct));
+        Assert.Equal(run.FirmwarePoints, saved.FirmwarePoints);
+        var csv = Path.Combine(_directory, "firmware.csv");
+        var pdf = Path.Combine(_directory, "firmware.pdf");
+        var exporter = new ReportExporter();
+        exporter.WriteCsv(csv, saved);
+        exporter.WritePdf(pdf, saved);
+        Assert.Contains("AI-I2 · P1", File.ReadAllText(csv));
+        Assert.Contains("Freigegeben", File.ReadAllText(csv));
+        Assert.True(File.Exists(pdf));
+    }
+
+    [Fact]
     public async Task StorePersistsRunsApprovalsProfilesAndSettingsAcrossInstances()
     {
         var run = CreateRun();
