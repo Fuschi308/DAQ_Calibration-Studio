@@ -43,8 +43,11 @@ public sealed partial class OverviewViewModel : ObservableObject
     [ObservableProperty] private string runStateTone = "";
     [ObservableProperty] private IReadOnlyList<RunStepRow> runSteps = [];
 
-    public OverviewViewModel(StudioSession session)
+    public MeasurementViewModel Flow { get; }
+
+    public OverviewViewModel(StudioSession session, MeasurementViewModel flow)
     {
+        Flow = flow;
         this.session = session;
         var palette = new[] { 0, 1, 2, 3, 4, 5, 6, 7, 2, 5, 6, 1, 3, 0, 1, 2, 3, 4 };
         channels = ChannelCatalog.All.Select((channel, index) => new ChannelRow(channel, palette[index % palette.Length])).ToArray();
@@ -104,6 +107,7 @@ public sealed partial class OverviewViewModel : ObservableObject
 
     public void Tick(bool visible)
     {
+        Flow.Refresh();
         UpdateCommandState();
         var engine = session.Engine.Progress;
         if (engine != priorProgress)
@@ -116,7 +120,7 @@ public sealed partial class OverviewViewModel : ObservableObject
             RunSteps = RunRows(session.ActiveRunProfile, engine);
             OnPropertyChanged(nameof(RunDetailsVisible));
         }
-        if (!visible) return;
+        if (!visible || !Flow.Advanced) return;
         var latest = session.Measurements.Latest;
         var seq = latest?.Frame.Sequence ?? 0;
         if (lastSequence == seq) return;

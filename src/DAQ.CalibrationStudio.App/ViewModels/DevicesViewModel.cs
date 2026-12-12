@@ -118,10 +118,10 @@ public sealed partial class DevicesViewModel : ObservableObject
     private bool canDiscover => !session.Busy;
     private bool canIdentify => !session.Busy && IsConnected;
     [RelayCommand(CanExecute = nameof(connectionAllowed))]
-    private Task ConnectAsync()
+    private Task ConnectAsync() => ChangeConnectionAsync(CurrentDevice, Endpoint);
+
+    internal Task ChangeConnectionAsync(DeviceKind kind, string address)
     {
-        var kind = CurrentDevice;
-        var address = Endpoint;
         return PerformAsync(async (equipment, token) =>
         {
             var device = equipment[kind];

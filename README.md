@@ -1,25 +1,27 @@
 # DAQ Calibration Studio
 
-Native Avalonia-Desktopanwendung für Kalibrierung, Verifikation und Funktionsprüfung der STM32H7-DAQ. Die sechs Arbeitsbereiche entsprechen dem Claude-Canvas: Übersicht, Geräte, Messdaten, Prüfabläufe, Berichte und Einstellungen.
+Native Avalonia-Desktopanwendung für Kalibrierung, Verifikation und Funktionsprüfung der STM32H7-DAQ. Die Startseite **Messung** führt in vier Schritten durch die analoge Verifikation. Über die Reiter **Geräte**, **Messdaten**, **Profile**, **Berichte** und **Einstellungen** sind die weiteren Funktionen erreichbar.
 
 ## Start unter Windows
 
 Voraussetzung für den bereitgestellten Windows-x64-Build ist Windows 10 (22H2) oder Windows 11. Der eigenständige Build enthält die .NET-Laufzeit. `DAQ.CalibrationStudio.App.exe` direkt aus dem vollständigen Publish-Ordner starten.
 
-Die Anwendung startet im Hardwarebetrieb. Unter **Geräte** das passende Gerät auswählen, **Gerät suchen** und mit der bestätigten Schnittstelle **Verbinden**. Das Öffnen der Verbindung liest die Gerätekennung.
+Die Anwendung startet im Hardwarebetrieb. Beim Öffnen besteht noch keine Geräteverbindung.
 
 ## Betrieb ohne Messgeräte
 
-Unter **Einstellungen → Allgemein → Simulation in eigenem Fenster starten** öffnet sich ein zweiter Prozess mit vier virtuellen Geräten. Er verwendet den Unterordner `Simulation` des Datenordners. Das Hardwarefenster bleibt davon unabhängig. Die Statusleiste und die Berichte kennzeichnen die Simulation. Alternativ direkt starten mit `DAQ.CalibrationStudio.App.exe --simulation --data-dir "C:\Temp\Studio-Simulation"`.
+Über **Messung → Simulation öffnen** oder **Einstellungen → Allgemein → Simulation in eigenem Fenster starten** öffnet sich ein zweiter Prozess mit vier virtuellen Geräten. Er verwendet den Unterordner `Simulation` des Datenordners. Das Hardwarefenster bleibt davon unabhängig. Die Statusleiste und die Berichte kennzeichnen die Simulation. Alternativ direkt starten mit `DAQ.CalibrationStudio.App.exe --simulation --data-dir "C:\Temp\Studio-Simulation"`.
 
 ## Geführte analoge Verifikation
 
 **Vor der ersten Verwendung am Prüfstand ist die Hardwareabnahme erforderlich.** Die Software wurde mit synthetischen USB-Antworten getestet. Sie vergleicht korrigierte DAQ-Snapshots mit dem rückgelesenen Sollwert des FNIRSI SG-004A (unterstützte Firmware `0x0030`). Das ist keine unabhängige Referenzmessung.
 
-1. Unter **Geräte** DAQ und FNIRSI verbinden, mit **Alle Verbindungen prüfen** die Identifikationsantworten prüfen und die DAQ-Erfassung starten. Der Verbindungstest ändert keine Sollwerte und ersetzt keine elektrische Prüfung.
-2. Unter **Übersicht** analoge Kanäle und Punkte wählen oder unter **Prüfabläufe** ein gespeichertes Analogprofil öffnen. Die Startseite nennt fehlende Voraussetzungen.
-3. **Geführt verifizieren** starten. Beim Kanalwechsel fordert Studio nach bestätigtem AUS zum Prüfen des Anschlusses auf. Erst nach Bestätigung folgen die Messpunkte für diesen Kanal. Abbrechen beendet den Lauf. Eine unterbrochene Prüfung bleibt in der Historie sichtbar.
-4. Unter **Berichte** die Verifikation prüfen und als CSV oder PDF exportieren. Auch bei einem Kalibrierprofil erfolgt über USB ausschließlich eine Verifikation. Das ursprüngliche Profil bleibt unverändert. Studio berechnet oder schreibt dabei keine Justierkoeffizienten.
+1. **Eingänge wählen** – Messbereich 0–10 V, 0–20 mA oder 4–20 mA wählen. Einen oder mehrere passende Eingänge markieren. Die sechs Prüfpunkte pro Eingang werden angezeigt.
+2. **Geräte verbinden** – Für DAQ und FNIRSI jeweils die Schnittstelle suchen, zuordnen und verbinden. Bei Bedarf die DAQ-Erfassung starten. Sobald gültige Messwerte für die gewählten Eingänge vorliegen, geht es weiter.
+3. **Messen** – Anschlüsse, Prüfpunkte und Toleranzen kontrollieren. Erst **Messung starten** löst den Lauf aus. Studio fordert nach bestätigtem AUS zum Prüfen jedes Anschlusses auf. Nach Bestätigung folgen die Messpunkte des Kanals. Während der Aufnahme sind Sollwert, Istwert, Fortschritt, Pause und Abbruch sichtbar.
+4. **Ergebnis** – Abweichungen und Bewertung prüfen. **Bericht öffnen** lädt den gespeicherten Lauf mit CSV- und PDF-Export. **Neue Messung** kehrt zur Auswahl zurück. Abgebrochene Läufe bleiben als solche in der Historie.
+
+Unter **Messung → Kanalübersicht** sind alle Kanäle, Filter und individuelle Prüfpunkte verfügbar. Unter **Profile** lassen sich eigene Abläufe bearbeiten. Auch bei einem Kalibrierprofil erfolgt über USB ausschließlich eine Verifikation. Das ursprüngliche Profil bleibt unverändert. Studio berechnet oder schreibt dabei keine Justierkoeffizienten.
 
 Die manuelle Zweipunktjustierung der Firmware bleibt ein eigener Vorgang unter **Geräte → DAQ**. Vor dem EEPROM-Schreiben müssen Prüfer-Kennung und Freigabe vorliegen. Die Historie zeigt die in der Sitzung aufgenommenen Referenzpunkte, die Freigabe und separat die von der DAQ bestätigte Generation. Fehlt die Bestätigung, ist der Speicherzustand ungeklärt. Eine anschließende Verifikation ist ein eigener Prüflauf.
 

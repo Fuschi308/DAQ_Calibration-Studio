@@ -104,7 +104,7 @@ public sealed class StudioSession(DeviceManager devices, CalibrationEngine engin
         return null;
     }
 
-    public async Task RunAsync(TestProfile profile)
+    public async Task RunAsync(TestProfile profile, bool showCompletionNotice = true)
     {
         if (running is not null)
         {
@@ -130,7 +130,8 @@ public sealed class StudioSession(DeviceManager devices, CalibrationEngine engin
             LastRun = result;
             LastRunApproved = false;
             RunCompleted?.Invoke(result);
-            Say(result.Outcome == RunOutcome.Passed ? "Prüfergebnis gespeichert." : result.Error ?? "Prüfergebnis gespeichert.");
+            if (showCompletionNotice)
+                Say(result.Outcome == RunOutcome.Passed ? "Prüfergebnis gespeichert." : result.Error ?? "Prüfergebnis gespeichert.");
         }
         catch (Exception ex)
         {

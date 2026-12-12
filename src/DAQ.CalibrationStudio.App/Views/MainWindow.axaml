@@ -69,25 +69,14 @@
               </DataTemplate>
             </ItemsControl.ItemTemplate>
           </ItemsControl>
-          <ItemsControl Grid.Column="3" ItemsSource="{Binding Devices}" VerticalAlignment="Center">
-            <ItemsControl.ItemsPanel><ItemsPanelTemplate><StackPanel Orientation="Horizontal" Spacing="3" /></ItemsPanelTemplate></ItemsControl.ItemsPanel>
-            <ItemsControl.ItemTemplate>
-              <DataTemplate>
-                <Button Classes="device" Classes.selected="{Binding IsSelected}" Command="{Binding $parent[Window].DataContext.OpenDeviceCommand}"
-                        CommandParameter="{Binding}" AutomationProperties.Name="{Binding Name}"
-                        AutomationProperties.HelpText="{Binding StatusText}" ToolTip.Tip="{Binding StatusText}">
-                  <StackPanel Orientation="Horizontal" Spacing="7">
-                    <c:StateDot Tone="{Binding StateTone}" VerticalAlignment="Center" />
-                    <StackPanel VerticalAlignment="Center">
-                      <TextBlock Text="{Binding Name}" Classes="strong" FontSize="12" LineHeight="13" />
-                      <TextBlock Text="{Binding StatusText}" Classes="label hideCompact" LineHeight="13" />
-                    </StackPanel>
-                  </StackPanel>
-                </Button>
-              </DataTemplate>
-            </ItemsControl.ItemTemplate>
-          </ItemsControl>
-          <Border Grid.Column="4" Classes="line" BorderThickness="1,0" Padding="11,0" Margin="7,6,5,6">
+          <Button Grid.Column="3" Classes="tool" Command="{Binding ShowDevicesCommand}"
+                  ToolTip.Tip="Geräteverbindungen anzeigen" VerticalAlignment="Center">
+            <StackPanel Orientation="Horizontal" Spacing="6">
+              <c:StudioIcon Glyph="chip" />
+              <TextBlock Classes="secondary" Text="{Binding ConnectionSummary}" VerticalAlignment="Center" />
+            </StackPanel>
+          </Button>
+          <Border Grid.Column="4" IsVisible="{Binding ShowRunControl}" Classes="line" BorderThickness="1,0" Padding="11,0" Margin="7,6,5,6">
             <StackPanel Orientation="Horizontal" Spacing="10">
               <StackPanel Orientation="Horizontal" Spacing="7" VerticalAlignment="Center">
                 <c:StateDot Tone="{Binding RunStateTone}" />
@@ -166,7 +155,7 @@
         </Grid>
       </Border>
       <Border Grid.Row="1" Grid.RowSpan="2" Classes="panel line strong" IsVisible="{Binding HasNotice}"
-              HorizontalAlignment="Right" VerticalAlignment="Bottom" Padding="14,10" MaxWidth="520" Margin="0,0,16,14"
+              HorizontalAlignment="Right" VerticalAlignment="Top" Padding="14,10" MaxWidth="520" Margin="0,12,16,0"
               IsHitTestVisible="False">
         <StackPanel Orientation="Horizontal" Spacing="8">
           <c:StudioIcon Glyph="info" />

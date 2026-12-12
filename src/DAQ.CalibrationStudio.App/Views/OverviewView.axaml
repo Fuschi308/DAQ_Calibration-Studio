@@ -1,8 +1,14 @@
 <UserControl xmlns="https://github.com/avaloniaui"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:v="using:DAQ.CalibrationStudio.App.Views"
              xmlns:c="using:DAQ.CalibrationStudio.App.Controls"
              x:Class="DAQ.CalibrationStudio.App.Views.OverviewView" x:CompileBindings="False">
-  <Grid ColumnDefinitions="*,Auto" ColumnSpacing="16" Margin="16">
+  <Grid>
+    <v:MeasurementView DataContext="{Binding Flow}" IsVisible="{Binding !Advanced}" />
+    <DockPanel IsVisible="{Binding Flow.Advanced}">
+      <Button DockPanel.Dock="Top" Classes="tool" Margin="16,8,0,0"
+              Content="‹   Zurück zum Messablauf" Command="{Binding Flow.ToggleAdvancedCommand}" />
+  <Grid ColumnDefinitions="*,Auto" ColumnSpacing="16" Margin="16,6,16,12">
     <Grid RowDefinitions="Auto,*" RowSpacing="16">
       <Border Classes="panel" MinHeight="63">
         <ScrollViewer HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Disabled">
@@ -269,5 +275,7 @@
         </Border>
       </StackPanel>
     </ScrollViewer>
+  </Grid>
+    </DockPanel>
   </Grid>
 </UserControl>

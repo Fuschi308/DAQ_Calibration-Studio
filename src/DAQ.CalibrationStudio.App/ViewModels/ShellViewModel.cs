@@ -49,6 +49,10 @@ public sealed partial class ShellViewModel : ObservableObject
     [ObservableProperty] private string runState = "Bereit";
     [ObservableProperty] private string runStateTone = "";
     [ObservableProperty] private bool canTopAction;
+    [ObservableProperty] private bool showRunControl;
+    [ObservableProperty] private string connectionSummary = "";
+    [RelayCommand]
+    private void ShowDevices() => Activate(devicePage);
     [ObservableProperty] private string topActionText = "Kalibrierung starten";
     [ObservableProperty] private string notice = "";
     [ObservableProperty] private bool hasNotice;
@@ -67,10 +71,10 @@ public sealed partial class ShellViewModel : ObservableObject
         page = overview;
         Navigation =
         [
-            new NavItem("Übersicht", "grid", overview) { IsSelected = true },
+            new NavItem("Messung", "flow", overview) { IsSelected = true },
             new NavItem("Geräte", "chip", devicePage),
             new NavItem("Messdaten", "live", live),
-            new NavItem("Prüfabläufe", "flow", profiles),
+            new NavItem("Profile", "sliders", profiles),
             new NavItem("Berichte", "file", history),
             new NavItem("Einstellungen", "sliders", settings)
         ];
@@ -82,6 +86,11 @@ public sealed partial class ShellViewModel : ObservableObject
             new(DeviceKind.PeakTech, "PeakTech")
         ];
         session.Notice += DisplayNotice;
+        session.RunCompleted += result =>
+        {
+            if (overview.Flow.Running && Page != overview)
+                DisplayNotice($"Messung · {Presentation.Outcome(result.Outcome).Label}. Ergebnis unter Messung öffnen.");
+        };
         session.ReportRequested += result =>
         {
             Activate(history);
@@ -127,6 +136,7 @@ public sealed partial class ShellViewModel : ObservableObject
     private void Navigate(NavItem? item)
     {
         if (item is null) return;
+        if (item.Page == overview && !session.Engine.IsRunning) overview.Flow.Advanced = false;
         Activate(item.Page);
         if (item.Page == history)
             _ = history.LoadAsync(null);
@@ -233,6 +243,8 @@ public sealed partial class ShellViewModel : ObservableObject
             _ => session.Engine.IsRunning ? "accent" : ""
         };
         overview.Tick(Page == overview);
+        ShowRunControl = session.Engine.IsRunning && (Page != overview || !overview.Flow.Running);
+        ConnectionSummary = $"{eq.Sessions.Count(d => d.Status.Connected)} / {eq.Sessions.Count} Geräte";
         TopActionText = session.Engine.IsRunning
             ? state == EngineState.Paused ? "Fortsetzen" : "Pause"
             : overview.CanApprove ? "Ergebnis übernehmen" : overview.StartLabel;

@@ -1,0 +1,266 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:c="using:DAQ.CalibrationStudio.App.Controls"
+             x:Class="DAQ.CalibrationStudio.App.Views.MeasurementView" x:CompileBindings="False">
+  <UserControl.Styles>
+    <Style Selector="Border.node">
+      <Setter Property="Width" Value="32" />
+      <Setter Property="Height" Value="32" />
+      <Setter Property="CornerRadius" Value="16" />
+      <Setter Property="Background" Value="{DynamicResource BgBrush}" />
+      <Setter Property="BorderBrush" Value="{DynamicResource LineStrongBrush}" />
+      <Setter Property="BorderThickness" Value="1" />
+    </Style>
+    <Style Selector="Border.node.current">
+      <Setter Property="Background" Value="{DynamicResource AccentBrush}" />
+      <Setter Property="BorderBrush" Value="{DynamicResource AccentBrush}" />
+    </Style>
+    <Style Selector="Border.node.current TextBlock">
+      <Setter Property="Foreground" Value="{DynamicResource OnAccentBrush}" />
+    </Style>
+    <Style Selector="Border.node.done">
+      <Setter Property="Background" Value="{DynamicResource OkBgBrush}" />
+      <Setter Property="BorderBrush" Value="{DynamicResource OkBrush}" />
+    </Style>
+    <Style Selector="TextBlock.stage">
+      <Setter Property="FontSize" Value="15" />
+      <Setter Property="VerticalAlignment" Value="Center" />
+      <Setter Property="Foreground" Value="{DynamicResource Text2Brush}" />
+    </Style>
+    <Style Selector="TextBlock.stage.current">
+      <Setter Property="FontWeight" Value="SemiBold" />
+      <Setter Property="Foreground" Value="{DynamicResource TextBrush}" />
+    </Style>
+    <Style Selector="Button.range">
+      <Setter Property="HorizontalAlignment" Value="Stretch" />
+      <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+      <Setter Property="Height" Value="96" />
+      <Setter Property="CornerRadius" Value="8" />
+      <Setter Property="Padding" Value="18,12" />
+    </Style>
+    <Style Selector="Button.range.chosen">
+      <Setter Property="BorderBrush" Value="{DynamicResource AccentBrush}" />
+      <Setter Property="Background" Value="{DynamicResource AccentSoftBrush}" />
+    </Style>
+    <Style Selector="Button.range.chosen TextBlock">
+      <Setter Property="Foreground" Value="{DynamicResource AccentTextBrush}" />
+    </Style>
+    <Style Selector="Border.radio">
+      <Setter Property="BorderBrush" Value="{DynamicResource LineStrongBrush}" />
+      <Setter Property="BorderThickness" Value="1" />
+    </Style>
+    <Style Selector="Button.range.chosen Border.radio">
+      <Setter Property="BorderBrush" Value="{DynamicResource AccentBrush}" />
+      <Setter Property="BorderThickness" Value="5" />
+    </Style>
+  </UserControl.Styles>
+  <ScrollViewer HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto">
+    <Grid ColumnDefinitions="224,*" ColumnSpacing="44" MaxWidth="1080" Margin="40,26"
+          HorizontalAlignment="Stretch" VerticalAlignment="Center">
+      <StackPanel Margin="0,10,0,0" Spacing="22">
+        <TextBlock Classes="title" Text="Messablauf" />
+        <Grid>
+          <Border Width="1" Background="{DynamicResource LineStrongBrush}" HorizontalAlignment="Left"
+                  Margin="16,22,0,22" />
+          <ItemsControl ItemsSource="{Binding Stages}">
+            <ItemsControl.ItemTemplate>
+              <DataTemplate>
+                <Grid ColumnDefinitions="32,*" ColumnSpacing="14" Height="64">
+                  <Border Classes="node" Classes.current="{Binding Current}" Classes.done="{Binding Done}">
+                    <Grid>
+                      <TextBlock Text="{Binding Number}" Classes="strong" IsVisible="{Binding !Done}"
+                                 VerticalAlignment="Center" HorizontalAlignment="Center" />
+                      <c:StudioIcon Glyph="check" Width="20" Height="20" IsVisible="{Binding Done}"
+                                    Foreground="{DynamicResource OkBrush}" />
+                    </Grid>
+                  </Border>
+                  <TextBlock Grid.Column="1" Classes="stage" Classes.current="{Binding Current}" Text="{Binding Name}" />
+                </Grid>
+              </DataTemplate>
+            </ItemsControl.ItemTemplate>
+          </ItemsControl>
+        </Grid>
+        <Border Classes="line" BorderThickness="0,1,0,0" Padding="0,16,0,0" IsVisible="{Binding CanLeave}">
+          <StackPanel Spacing="6">
+            <Button Classes="tool" Command="{Binding ToggleAdvancedCommand}" ToolTip.Tip="Alle Kanäle, Grenzwerte und eigene Prüfpunkte">
+              <StackPanel Orientation="Horizontal" Spacing="9">
+                <c:StudioIcon Glyph="grid" />
+                <TextBlock Text="Kanalübersicht" />
+              </StackPanel>
+            </Button>
+            <Button Classes="tool" Command="{Binding Settings.LaunchSimulationCommand}" IsVisible="{Binding !Simulated}"
+                    ToolTip.Tip="Virtuellen Prüfstand in einem eigenen Fenster öffnen">
+              <StackPanel Orientation="Horizontal" Spacing="9">
+                <c:StudioIcon Glyph="play" />
+                <TextBlock Text="Simulation öffnen" />
+              </StackPanel>
+            </Button>
+          </StackPanel>
+        </Border>
+      </StackPanel>
+
+      <Border Grid.Column="1" Classes="panel" CornerRadius="12" Padding="36,30" MinHeight="480">
+        <Grid RowDefinitions="Auto,*,Auto">
+          <StackPanel Spacing="8" Margin="0,0,0,24">
+            <TextBlock Text="{Binding Heading}" FontSize="24" FontWeight="SemiBold" />
+            <TextBlock Classes="secondary" Text="{Binding ModeHint}" TextWrapping="Wrap" />
+          </StackPanel>
+          <StackPanel Grid.Row="1" IsVisible="{Binding Choosing}" Spacing="22">
+            <ItemsControl ItemsSource="{Binding Ranges}">
+              <ItemsControl.ItemsPanel>
+                <ItemsPanelTemplate><UniformGrid Columns="3" /></ItemsPanelTemplate>
+              </ItemsControl.ItemsPanel>
+              <ItemsControl.ItemTemplate>
+                <DataTemplate>
+                  <Button Classes="range" Classes.chosen="{Binding Selected}" Margin="0,0,10,0"
+                          Command="{Binding $parent[ItemsControl].DataContext.SelectRangeCommand}"
+                          CommandParameter="{Binding}" AutomationProperties.Name="{Binding Range}">
+                    <Grid ColumnDefinitions="*,Auto">
+                      <StackPanel Spacing="6">
+                        <TextBlock Text="{Binding Label}" Classes="secondary" />
+                        <TextBlock Text="{Binding Range}" Classes="title" />
+                      </StackPanel>
+                      <Border Grid.Column="1" Classes="radio" CornerRadius="9" Width="17" Height="17" VerticalAlignment="Top" />
+                    </Grid>
+                  </Button>
+                </DataTemplate>
+              </ItemsControl.ItemTemplate>
+            </ItemsControl>
+            <StackPanel Spacing="9">
+              <TextBlock Classes="heading" Text="Eingänge auswählen" />
+              <ItemsControl ItemsSource="{Binding SelectedRange.Inputs}">
+                <ItemsControl.ItemsPanel>
+                  <ItemsPanelTemplate><StackPanel Orientation="Horizontal" Spacing="36" /></ItemsPanelTemplate>
+                </ItemsControl.ItemsPanel>
+                <ItemsControl.ItemTemplate>
+                  <DataTemplate>
+                    <CheckBox Content="{Binding Name}" IsChecked="{Binding Included, Mode=TwoWay}" AutomationProperties.Name="{Binding Name}" />
+                  </DataTemplate>
+                </ItemsControl.ItemTemplate>
+              </ItemsControl>
+            </StackPanel>
+            <Border Classes="note" Padding="18,14">
+              <StackPanel Spacing="6">
+                <TextBlock Classes="secondary" Text="Prüfpunkte je Eingang" />
+                <TextBlock Classes="strong" FontSize="15" Text="{Binding Points}" />
+              </StackPanel>
+            </Border>
+          </StackPanel>
+
+          <StackPanel Grid.Row="1" IsVisible="{Binding Connecting}" Spacing="16">
+            <TextBlock Text="{Binding Preparation}" TextWrapping="Wrap" />
+            <ItemsControl ItemsSource="{Binding Instruments}">
+              <ItemsControl.ItemTemplate>
+                <DataTemplate>
+                  <Border Classes="line" BorderThickness="0,1,0,0" Padding="0,16">
+                    <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
+                      <StackPanel Spacing="5">
+                        <TextBlock Text="{Binding Name}" Classes="heading" />
+                        <TextBlock Text="{Binding Status}" TextWrapping="Wrap" Classes="secondary" />
+                      </StackPanel>
+                      <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center" IsEnabled="{Binding Available}">
+                        <Button Content="Suchen" Command="{Binding FindCommand}" IsVisible="{Binding !Connected}" />
+                        <ComboBox ItemsSource="{Binding Ports}" SelectedItem="{Binding Port}" Width="135" IsVisible="{Binding !Connected}"
+                                  PlaceholderText="Schnittstelle" AutomationProperties.Name="{Binding Role}" />
+                        <Button Content="Verbinden" Command="{Binding ConnectCommand}" IsEnabled="{Binding CanConnect}" IsVisible="{Binding !Connected}" />
+                        <Button Content="Trennen" Command="{Binding ConnectCommand}" IsVisible="{Binding Connected}" />
+                      </StackPanel>
+                    </Grid>
+                  </Border>
+                </DataTemplate>
+              </ItemsControl.ItemTemplate>
+            </ItemsControl>
+            <Button Content="DAQ-Erfassung starten" Command="{Binding AcquireCommand}" IsVisible="{Binding NeedsAcquisition}" />
+          </StackPanel>
+
+          <StackPanel Grid.Row="1" IsVisible="{Binding Measuring}" Spacing="16">
+            <StackPanel Spacing="16" IsVisible="{Binding !Running}">
+              <TextBlock Text="{Binding Summary}" Classes="heading" />
+              <Border Classes="note" Padding="20,18">
+                <Grid ColumnDefinitions="145,*" RowDefinitions="Auto,Auto,Auto,Auto" RowSpacing="14">
+                  <TextBlock Classes="secondary" Text="Eingänge" />
+                  <TextBlock Grid.Column="1" Text="{Binding Selection}" Classes="strong" />
+                  <TextBlock Grid.Row="1" Classes="secondary" Text="Prüfpunkte" />
+                  <TextBlock Grid.Row="1" Grid.Column="1" Text="{Binding Points}" />
+                  <TextBlock Grid.Row="2" Classes="secondary" Text="Messzeit je Punkt" />
+                  <TextBlock Grid.Row="2" Grid.Column="1" Text="2 s nach Stabilisierung" />
+                  <TextBlock Grid.Row="3" Classes="secondary" Text="Toleranz" />
+                  <TextBlock Grid.Row="3" Grid.Column="1" Text="{Binding Tolerances}" TextWrapping="Wrap" />
+                </Grid>
+              </Border>
+              <TextBlock Text="{Binding StartNotice}" TextWrapping="Wrap" LineHeight="21" />
+            </StackPanel>
+            <StackPanel Spacing="18" IsVisible="{Binding Running}">
+              <TextBlock Classes="heading" Text="{Binding PointLabel}" />
+              <ProgressBar Value="{Binding Progress}" Minimum="0" Maximum="100" />
+              <Grid ColumnDefinitions="*,*" ColumnSpacing="14">
+                <Border Classes="note" Padding="18">
+                  <StackPanel Spacing="6">
+                    <TextBlock Classes="secondary" Text="Sollwert" />
+                    <TextBlock Classes="reading" Text="{Binding Target}" />
+                  </StackPanel>
+                </Border>
+                <Border Grid.Column="1" Classes="note" Padding="18">
+                  <StackPanel Spacing="6">
+                    <TextBlock Classes="secondary" Text="DAQ-Istwert" />
+                    <TextBlock Classes="reading" Text="{Binding LiveValue}" />
+                  </StackPanel>
+                </Border>
+              </Grid>
+              <TextBlock Text="{Binding Activity}" TextWrapping="Wrap" />
+            </StackPanel>
+          </StackPanel>
+
+          <StackPanel Grid.Row="1" IsVisible="{Binding Finished}" Spacing="12">
+            <TextBlock Classes="heading" Text="{Binding ReportDetail}" />
+            <TextBlock Text="{Binding ReportMessage}" TextWrapping="Wrap" />
+            <Grid ColumnDefinitions=".8*,*,*,1.15*,*,1.1*" ColumnSpacing="12" Margin="0,6,16,0">
+              <TextBlock Classes="label" Text="Eingang" />
+              <TextBlock Grid.Column="1" Classes="label" Text="Sollwert" />
+              <TextBlock Grid.Column="2" Classes="label" Text="Istwert" />
+              <TextBlock Grid.Column="3" Classes="label" Text="Abweichung" />
+              <TextBlock Grid.Column="4" Classes="label" Text="Toleranz ±" />
+              <TextBlock Grid.Column="5" Classes="label" Text="Bewertung" />
+            </Grid>
+            <ScrollViewer MaxHeight="210" HorizontalScrollBarVisibility="Disabled">
+              <ItemsControl ItemsSource="{Binding ResultRows}" Margin="0,0,16,0">
+                <ItemsControl.ItemTemplate>
+                  <DataTemplate>
+                    <Border Classes="line" BorderThickness="0,1,0,0" Padding="0,7">
+                      <Grid ColumnDefinitions=".8*,*,*,1.15*,*,1.1*" ColumnSpacing="12">
+                        <TextBlock Text="{Binding Channel}" />
+                        <TextBlock Grid.Column="1" Text="{Binding Requested}" />
+                        <TextBlock Grid.Column="2" Text="{Binding Measured}" />
+                        <TextBlock Grid.Column="3" Text="{Binding Error}" />
+                        <TextBlock Grid.Column="4" Text="{Binding Tolerance}" />
+                        <c:ToneText Grid.Column="5" Tone="{Binding Tone}" Text="{Binding Status}" />
+                      </Grid>
+                    </Border>
+                  </DataTemplate>
+                </ItemsControl.ItemTemplate>
+              </ItemsControl>
+            </ScrollViewer>
+          </StackPanel>
+
+          <StackPanel Grid.Row="2" Margin="0,18,0,0" Spacing="10">
+            <TextBlock Text="{Binding Hint}" Foreground="{DynamicResource WarnTextBrush}" TextWrapping="Wrap" />
+            <Border Classes="line" BorderThickness="0,1,0,0" Padding="0,18,0,0">
+              <Grid ColumnDefinitions="*,Auto">
+                <TextBlock Text="{Binding Summary}" IsVisible="{Binding Choosing}" Classes="secondary" VerticalAlignment="Center" />
+                <Button Content="Zurück" Command="{Binding BackCommand}" IsVisible="{Binding CanGoBack}" />
+                <Button Content="Neue Messung" Command="{Binding NewMeasurementCommand}" IsVisible="{Binding Finished}" />
+                <Button Grid.Column="1" Classes="primary" MinHeight="40" Padding="22,0" Content="{Binding NextLabel}"
+                        Command="{Binding NextCommand}" IsVisible="{Binding !Running}" IsEnabled="{Binding CanContinue}" />
+                <Button Content="Abbrechen" Classes="danger" Command="{Binding CancelCommand}" IsVisible="{Binding Running}" />
+                <StackPanel Grid.Column="1" IsVisible="{Binding Running}">
+                  <Button Content="Pause" Command="{Binding PauseCommand}" IsEnabled="{Binding CanPause}" IsVisible="{Binding !Paused}" />
+                  <Button Classes="primary" Content="Fortsetzen" Command="{Binding ResumeCommand}" IsVisible="{Binding Paused}" />
+                </StackPanel>
+              </Grid>
+            </Border>
+          </StackPanel>
+        </Grid>
+      </Border>
+    </Grid>
+  </ScrollViewer>
+</UserControl>

@@ -42,7 +42,7 @@
             <StackPanel Spacing="12">
               <TextBlock Classes="heading" Text="Kalibrierung und Geräte" />
               <TextBlock Classes="secondary" TextWrapping="Wrap"
-                         Text="Die Kanalparameter und Kalibrierpunkte werden in der Übersicht eingestellt. Wiederkehrende Einstellungen lassen sich als Prüfprofil speichern." />
+                         Text="Kanalparameter und eigene Prüfpunkte finden Sie unter Messung → Kanalübersicht. Wiederkehrende Einstellungen lassen sich als Prüfprofil speichern." />
               <Border Classes="note warn">
                 <Grid ColumnDefinitions="Auto,*" ColumnSpacing="8">
                   <c:StudioIcon Glyph="alert" Classes="warn" VerticalAlignment="Top" />

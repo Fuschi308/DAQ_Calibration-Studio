@@ -1,14 +1,14 @@
 # Benutzeroberfläche
 
-DAQ Calibration Studio übernimmt das Layout aus dem Claude-Canvas-Handoff. Die lokale Vorlage enthält einen interaktiven HTML-Entwurf, neun Ansichten in beiden Farbschemata und vier zusätzliche Screenshots für Prüfablauf, Freigabe und Gerätefehler. Für die Umsetzung waren insbesondere die Handoff-Dokumente 01 (Designsystem), 02 (Ansichten) und 04 (Verhalten) maßgeblich. Der Desktoprahmen, die Gerätebedienung und alle Diagramme laufen nativ in Avalonia 12.1.6 und ScottPlot 5.1.59. Das Handoff-Paket bleibt lokal.
+Die Standardansicht **Messung** trennt die Auswahl der Eingänge, Geräteverbindung, Messung und Bewertung. Die vier Schritte bleiben im Fenster sichtbar. Nur die zum aktuellen Schritt passenden Bedienelemente erscheinen rechts. Beim Wechsel in einen anderen Arbeitsbereich bleibt der Zustand erhalten. Der Messablauf führt eine Verifikation mit sechs Punkten pro Eingang durch. Die Justierung bleibt ein separater Vorgang.
 
 | Bereich | Native Umsetzung |
 |---|---|
 | Rahmen | 48 px hohe Kopfzeile mit sechs Reitern, Gerätestatus, kontextabhängiger Prüfaktion, Theme und Protokoll. 28 px hohe Statusleiste mit Betriebsart, DAQ-Identität, Prüfer und Uhrzeit. |
-| Übersicht | Kennzahlen, intern scrollbare Kanaltabelle, Filter nach Typ, Status und Gruppe sowie Mehrfachwahl über Checkboxen. Kalibrierparameter und Ablaufstatus bleiben in einer separat scrollbaren rechten Spalte erreichbar. Der Liveplot zeigt Soll/Ist, Abweichung oder Stabilität. |
+| Messung → Kanalübersicht | Kennzahlen, intern scrollbare Kanaltabelle, Filter nach Typ, Status und Gruppe sowie Mehrfachwahl über Checkboxen. Kalibrierparameter und Ablaufstatus bleiben in einer separat scrollbaren rechten Spalte erreichbar. Der Liveplot zeigt Soll/Ist, Abweichung oder Stabilität. |
 | Geräte | Gemeinsamer Gerätewechsel und Verbindungsfelder für DAQ, FNIRSI, OWON und PeakTech. Jede Detailansicht besitzt eigene Messwert- und Bedienfelder. Treibervorgaben und Verbindungsstatus steuern die Verfügbarkeit der Aktionen. |
 | Live-Messdaten | Schaltbare Kanalwahl, je Einheit ein Diagramm, Zeitfenster, Halten, Statistik, Rohmesswerte, Aufzeichnung und CSV-Export. Mausrad, Ziehen und Doppelklick dienen zum Zoomen, Verschieben und Zurücksetzen. |
-| Prüfabläufe | Versionierte Profile, bearbeitbare Schritte, Fortschritts- und Ergebnisansicht. |
+| Profile | Versionierte Profile, bearbeitbare Schritte, Fortschritts- und Ergebnisansicht. |
 | Berichte | Archivierte Prüfläufe mit Filtern und Messwerttabellen. Die Vorschau verwendet eine helle Papierfläche in beiden Themes. |
 | Einstellungen | Seitliche Navigation zu Prüfer, Kalibrierung, Grenzwerten, Referenzen, Speicherung und Architektur. Die Geräteverwaltung befindet sich im Reiter Geräte. |
 | Justierung | Overlay mit Koeffizientenvergleich, Speicherziel, Pflichtfeldern für Prüfer und Freigabe, Übertragungsstatus und Abbruch. Esc ruft die Abbruchaktion auf. Während der Übertragung sind die Bedienfelder gesperrt. |

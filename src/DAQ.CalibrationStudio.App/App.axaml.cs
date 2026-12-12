@@ -76,6 +76,7 @@ public partial class App : Avalonia.Application
         collection.AddSingleton<AdjustmentService>();
         collection.AddSingleton<LiveRecording>();
         collection.AddSingleton<StudioSession>();
+        collection.AddSingleton<MeasurementViewModel>();
         collection.AddSingleton<OverviewViewModel>();
         collection.AddSingleton<DevicesViewModel>();
         collection.AddSingleton<LiveViewModel>();

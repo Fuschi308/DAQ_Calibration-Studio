@@ -119,6 +119,12 @@ public sealed partial class HistoryViewModel : ObservableObject
         SelectedRun = Runs.FirstOrDefault(item => item.Run.Id == selected) ?? Runs.FirstOrDefault();
     }
 
+    internal static HistoryPoint ToHistoryPoint(PointResult point) => new(point.ChannelId, Presentation.Value(point.Requested, point.Quantity),
+            Presentation.Value(point.Confirmed, point.Quantity), Presentation.Value(point.IndependentReference, point.Quantity),
+            Presentation.Value(point.Measured, point.Quantity), Presentation.Value(point.Error, point.Quantity, "+0.0000;-0.0000;0.0000"),
+            Presentation.Value(point.Tolerance, point.Quantity),
+            point.Passed ? "OK" : "Außer Toleranz", point.Passed ? "ok" : "warn");
+
     private void RefreshPreview()
     {
         if (SelectedRun is not { } item)
@@ -146,11 +152,7 @@ public sealed partial class HistoryViewModel : ObservableObject
                 new[] { reference.Model, reference.Serial, reference.Accuracy, reference.Certificate }.OfType<string>()))),
             .. run.Error is null ? Array.Empty<Fact>() : [new Fact("Hinweis", run.Error, item.Tone)]
         ];
-        Points = run.Points.Select(point => new HistoryPoint(point.ChannelId, Presentation.Value(point.Requested, point.Quantity),
-            Presentation.Value(point.Confirmed, point.Quantity), Presentation.Value(point.IndependentReference, point.Quantity),
-            Presentation.Value(point.Measured, point.Quantity), Presentation.Value(point.Error, point.Quantity, "+0.0000;-0.0000;0.0000"),
-            Presentation.Value(point.Tolerance, point.Quantity),
-            point.Passed ? "OK" : "Außer Toleranz", point.Passed ? "ok" : "warn")).ToArray();
+        Points = run.Points.Select(ToHistoryPoint).ToArray();
         Adjustments = Presentation.AdjustmentRows(run);
         Approvals = [];
         ReportNotice = run.Simulated

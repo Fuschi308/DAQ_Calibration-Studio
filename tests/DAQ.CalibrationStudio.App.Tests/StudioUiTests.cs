@@ -26,6 +26,106 @@ public static class TestApp
 
 public class StudioUiTests
 {
+    [AvaloniaTheory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task GuidedMeasurementAtMinimumSize(bool simulated)
+    {
+        var directory = Path.Combine(Path.GetTempPath(), "daq-flow-test-" + Guid.NewGuid().ToString("N"));
+        var paths = new StudioPaths(["--data-dir", directory]);
+        var desk = new SimulatedDesk { Speed = 10 };
+        await using var services = simulated ? App.CreateServices(paths, () => desk.Equipment) : App.CreateServices(paths);
+        var shell = services.GetRequiredService<ShellViewModel>();
+        var flow = services.GetRequiredService<MeasurementViewModel>();
+        var session = services.GetRequiredService<StudioSession>();
+        var window = new MainWindow { DataContext = shell, Width = 1180, Height = 720 };
+        Button Find(string text) => Assert.Single(window.GetVisualDescendants().OfType<Button>(),
+            b => b.IsEffectivelyVisible && Equals(b.Content, text));
+        void Click(Button button)
+        {
+            Assert.True(button.IsEffectivelyEnabled);
+            Assert.NotNull(button.Command);
+            Assert.True(button.Command.CanExecute(button.CommandParameter));
+            button.Command.Execute(button.CommandParameter);
+            shell.Refresh();
+            window.UpdateLayout();
+        }
+        async Task Render(string name)
+        {
+            await Task.Delay(150);
+            shell.Refresh();
+            window.UpdateLayout();
+            if (Environment.GetEnvironmentVariable("DAQ_UI_QA_DIR") is { } path)
+            {
+                Directory.CreateDirectory(path);
+                using var bitmap = new RenderTargetBitmap(new PixelSize(1180, 720));
+                bitmap.Render(window);
+                bitmap.Save(Path.Combine(path, $"flow-{(simulated ? "sim" : "usb")}-{name}.png"), PngBitmapEncoderOptions.Default);
+            }
+        }
+        try
+        {
+            window.Show();
+            await shell.InitializeAsync(false);
+            await Render("1");
+            var current = window.GetVisualDescendants().OfType<Button>()
+                .Single(b => b.IsEffectivelyVisible && AutomationProperties.GetName(b) == "4–20 mA");
+            Click(current);
+            Assert.Equal("AI-I2", flow.Selection);
+            flow.SelectedRange.Inputs.Single().Included = false;
+            Assert.False(Find("Weiter zu den Geräten").IsEffectivelyEnabled);
+            flow.SelectedRange.Inputs.Single().Included = true;
+            Click(Find("Weiter zu den Geräten"));
+            await Render("2");
+            Assert.True(flow.Connecting);
+            Assert.Equal(simulated, Find("Weiter zur Messung").IsEffectivelyEnabled);
+            if (!simulated)
+            {
+                await flow.NextCommand.ExecuteAsync(null);
+                Assert.True(flow.Connecting);
+                Click(Find("Zurück"));
+                Assert.Equal("AI-I2", flow.Selection);
+                flow.ToggleAdvancedCommand.Execute(null);
+                await Render("advanced");
+                Assert.True(Find("‹   Zurück zum Messablauf").IsEffectivelyEnabled);
+                return;
+            }
+            Click(Find("Weiter zur Messung"));
+            await Render("3");
+            Assert.Null(session.LastRun);
+            await desk.Source.DisconnectAsync(TestContext.Current.CancellationToken);
+            shell.Refresh();
+            Assert.False(Find("Simulation starten").IsEffectivelyEnabled);
+            await desk.Source.ConnectAsync("Simulation", TestContext.Current.CancellationToken);
+            shell.Refresh();
+            Click(Find("Simulation starten"));
+            Assert.True(flow.Running);
+            await Render("running");
+            shell.NavigateCommand.Execute(shell.Navigation[2]);
+            shell.NavigateCommand.Execute(shell.Navigation[0]);
+            Assert.True(flow.Running);
+            await flow.NextCommand.ExecutionTask!.WaitAsync(TimeSpan.FromSeconds(20));
+            await Render("4");
+            Assert.True(flow.Finished);
+            Assert.Equal(6, flow.ResultRows.Length);
+            Assert.All(flow.ResultRows, point => Assert.Equal("AI-I2", point.Channel));
+            Assert.Equal(RunKind.Verification, session.LastRun!.Profile.Kind);
+            Assert.Empty(session.LastRun.Adjustments);
+            Click(Find("Bericht öffnen"));
+            Assert.IsType<HistoryViewModel>(shell.Page);
+            shell.NavigateCommand.Execute(shell.Navigation[0]);
+            await Task.Delay(100);
+            Click(Find("Neue Messung"));
+            Assert.True(flow.Choosing);
+        }
+        finally
+        {
+            await shell.StopAsync();
+            window.Close();
+            if (Directory.Exists(directory)) Directory.Delete(directory, true);
+        }
+    }
+
     [AvaloniaFact]
     public async Task Hardware_navigation_bindings_and_rendering()
     {

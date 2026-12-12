@@ -44,7 +44,7 @@ public sealed partial class DeviceDaqViewModel(DevicesViewModel page, StudioSess
     public bool CanRoute => page.Can(DeviceKind.Daq, DeviceCapability.Route) && SelectedChannel?.Definition.Group == ChannelGroup.Analog;
     internal bool CanDriveOutputs => page.Can(DeviceKind.Daq, DeviceCapability.DigitalOutput);
     public bool CanAcquire => page.Can(DeviceKind.Daq, DeviceCapability.AcquisitionControl) && calibration is not { Active: true };
-    private bool IsAcquiring => acquisitionState is "RUNNING" or "CLAMP_SETTLE" or "DISCARD";
+    internal bool IsAcquiring => acquisitionState is "RUNNING" or "CLAMP_SETTLE" or "DISCARD";
     public string AcquisitionText => IsAcquiring ? "Erfassung stoppen" : "Erfassung starten";
     public string RtdState => (session.Devices.Active.Daq as UsbDaqDevice)?.LastRtd?.State switch
     {
